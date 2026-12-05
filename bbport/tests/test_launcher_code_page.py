@@ -115,8 +115,13 @@ class StartupFailureTests(unittest.TestCase):
                     mock.patch.object(launcher, 'play_without_window', broken), \
                     mock.patch.object(launcher, 'show_error_box', lambda text: shown.append(text), create=True), \
                     mock.patch.object(sys, 'argv', ['BLauncher.exe', '--play']):
-                with self.assertRaises(SystemExit):
-                    launcher.main()
+                try:
+                    with self.assertRaises(SystemExit):
+                        launcher.main()
+                finally:
+                    # The play lock (one game at a time) lives as long as the process: Windows cannot
+                    # delete the folder of a file that is still open.
+                    launcher.bbport_linux_compat.release_play_lock()
             text = (data / 'user' / 'log' / 'launcher-errors.txt').read_text(encoding='utf-8')
             self.assertIn('could not start run.py', text)
             self.assertEqual(len(shown), 1)

@@ -818,6 +818,7 @@ class PlayTests(unittest.TestCase):
                  (10, 'shadnet.exe', 'shadnet.exe --watchdog')]
         self.assertEqual([pid for pid, _name, _command in coop.stop_order(found)], [10, 11, 12])
 
+    @unittest.skipIf(sys.platform == 'win32', 'Linux process tables and paths')
     def test_linux_runs_the_server_built_beside_the_port(self):
         # Linux from source: the install is bbport/ and shadnet stays in server/build beside it, whose
         # ../VERSION.txt is not the install's, so Start server gives shadnet the release's version.
@@ -861,6 +862,7 @@ class PlayTests(unittest.TestCase):
             found = coop.our_linux_processes(install, rows)
             self.assertEqual([pid for pid, _name, _command in coop.stop_order(found)], [10, 11, 12, 14])
 
+    @unittest.skipIf(sys.platform == 'win32', 'Linux process tables and paths')
     def test_linux_who_still_uses_the_install(self):
         # The server goes with the launcher, or with the game when that outlives it: on Linux the
         # launcher and run.py are Python's command lines, the game is bb-probe in the install.
