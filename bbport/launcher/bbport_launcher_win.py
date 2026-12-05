@@ -7956,7 +7956,7 @@ def start_launcher():
     # Without a usable game folder there is nothing to play yet: open the launcher instead. The co-op
     # release plays co-op from Bloodborne.exe and Steam too (LeWhiske 2026-11-05: it started the plain
     # game, which could not reach the server); unfinished co-op settings open the launcher.
-    if '--play' in args and not IS_WINDOWS:  # LINUX_FORK: one game at a time
+    if '--play' in args:  # LINUX_FORK: one game at a time (Windows too)
         blocked = play_blocked_text()
         if blocked:
             record_startup_failure(blocked + '\n')

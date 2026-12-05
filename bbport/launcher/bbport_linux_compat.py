@@ -91,17 +91,23 @@ def take_play_lock(data_dir):
     """True when this launcher now holds the install's play lock (or cannot tell); False when
     another launcher of this install is starting or playing the game."""
     global _play_lock
-    if IS_WINDOWS or _play_lock is not None:
+    if _play_lock is not None:
         return True
-    import fcntl
     try:
         folder = os.path.join(str(data_dir), 'user')
         os.makedirs(folder, exist_ok=True)
-        handle = open(os.path.join(folder, 'play.lock'), 'w')
+        handle = open(os.path.join(folder, 'play.lock'), 'a+')
     except OSError:
         return True  # nowhere to keep the lock: never a reason not to play
     try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if IS_WINDOWS:
+            # The first byte, locked without waiting: Windows drops the lock with the process too.
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         handle.close()
         return False
@@ -119,8 +125,55 @@ def release_play_lock():
         _play_lock = None
 
 
+def running_games_windows(install):
+    """running_games on Windows: every process whose image is this install's bin\\bb-probe.exe.
+    A process that cannot be opened (another user's, a protected one) is not this user's game."""
+    import ctypes
+    from ctypes import wintypes
+    game = os.path.normcase(os.path.join(os.path.realpath(str(install)), 'bin', 'bb-probe.exe'))
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    psapi = ctypes.WinDLL('psapi', use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                    ctypes.POINTER(wintypes.DWORD)]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    psapi.EnumProcesses.argtypes = [ctypes.POINTER(wintypes.DWORD), wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    count = 4096
+    while True:
+        ids = (wintypes.DWORD * count)()
+        used = wintypes.DWORD()
+        if not psapi.EnumProcesses(ids, ctypes.sizeof(ids), ctypes.byref(used)):
+            return []
+        if used.value < ctypes.sizeof(ids):
+            break
+        count *= 2  # the list was full: there may be more
+    pids = []
+    query_limited_information = 0x1000
+    for pid in ids[:used.value // ctypes.sizeof(wintypes.DWORD)]:
+        if pid in (0, os.getpid()):
+            continue
+        handle = kernel32.OpenProcess(query_limited_information, False, pid)
+        if not handle:
+            continue
+        try:
+            size = wintypes.DWORD(32768)
+            name = ctypes.create_unicode_buffer(size.value)
+            if kernel32.QueryFullProcessImageNameW(handle, 0, name, ctypes.byref(size)) and \
+                    os.path.normcase(os.path.realpath(name.value)) == game:
+                pids.append(int(pid))
+        finally:
+            kernel32.CloseHandle(handle)
+    return pids
+
+
 def running_games(install, proc='/proc'):
     """The pids of this install's game (bin/bb-probe) that are running or still closing."""
+    if IS_WINDOWS:
+        try:
+            return running_games_windows(install)
+        except (OSError, AttributeError, ValueError):
+            return []  # cannot tell: never a reason not to play
     game = os.path.join(os.path.realpath(str(install)), 'bin', 'bb-probe')
     pids = []
     try:
@@ -142,8 +195,6 @@ def running_games(install, proc='/proc'):
 def play_blocked(install, data_dir):
     """'' when the game may start (this launcher holds the play lock from now on); else why not:
     'starting' (another launcher is starting or playing it) or 'running' (a game is still there)."""
-    if IS_WINDOWS:
-        return ''
     if not take_play_lock(data_dir):
         return 'starting'
     if running_games(install):
