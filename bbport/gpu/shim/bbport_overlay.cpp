@@ -2329,6 +2329,13 @@ void ControlsTab() {
              "F7 или {Square} с зажатым {L3} отделяет камеру от охотника: левый стик или WASD двигают её, "
              "правый стик или мышь поворачивают, {R1} и {L1} — вверх и вниз, с зажатым {R2} быстрее, с "
              "{L2} медленнее. Охотник тем временем стоит; та же клавиша возвращает камеру."));
+    // LINUX_FORK 2026-12-07: the game's Quit Game closes the port (QuitAtTitle below), opt-in.
+    Toggle("quit_at_title", T("Quit Game closes the game", "«Выйти из игры» закрывает игру"),
+           BbSettings::Get().quit_at_title,
+           T("With this on, the game's own System > Quit Game closes the game once the title screen is "
+             "back, instead of staying there. Also when anything else returns you to the title screen.",
+             "Если включено, пункт «Система > Выйти из игры» закрывает игру, как только вернётся "
+             "заглавный экран. То же при любом другом возврате на заглавный экран."));
 
     // A press that came for the input waiting for one, or the wait running out.
     if (capture.input >= 0 && capture.done) {
@@ -8508,10 +8515,49 @@ bool MenuLetterboxWanted() {
     return state != 0;
 }
 
+// LINUX_FORK (Rijaak/BBSC---Linux-and-Steamdeck, 2026-12-07): with quit_at_title on, the port closes
+// once a save that was loaded is gone again and stays gone for QuitAtTitleSeconds (the title screen
+// after the game's Quit Game). The wait keeps a moment without the player's pointer from closing the
+// game; a save loaded again within it cancels. Asked every frame (Visible).
+constexpr double QuitAtTitleSeconds = 4.0;
+void QuitAtTitle() {
+    static bool was_in_world = false, sent = false;
+    static std::chrono::steady_clock::time_point left{};
+    if (sent) {
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (bbcoop_player_in_world() != 0) {
+        was_in_world = true;
+        left = {};
+        return;
+    }
+    if (!was_in_world || !BbSettings::Get().quit_at_title) {
+        left = {};
+        was_in_world = was_in_world && BbSettings::Get().quit_at_title;
+        return;
+    }
+    if (left == std::chrono::steady_clock::time_point{}) {
+        left = now;
+        return;
+    }
+    if (std::chrono::duration<double>(now - left).count() >= QuitAtTitleSeconds) {
+        sent = true;
+        std::printf("Overlay: quit_at_title: the title screen is back, closing\n");
+        BbSettings::Save();
+        SDL_Event quit{};
+        quit.type = SDL_EVENT_QUIT;
+        SDL_PushEvent(&quit);
+    }
+}
+
 bool Visible() {
     // Kaniel 2026-10-25: the free camera's setting, every frame (switched off: back at once).
     bbcoop_set_free_camera(BbSettings::Get().free_camera ? 1 : 0);
     FreeCamera::flying = initialized && bbcoop_free_camera_on() != 0;
+    if (initialized) {
+        QuitAtTitle();
+    }
     const bool party = initialized && Party::Read(); // read every frame, whatever else is drawn
     const bool pings = initialized && Pings::Read(); // before the compass, which shows them too
     const bool compass = initialized && Compass::Read();

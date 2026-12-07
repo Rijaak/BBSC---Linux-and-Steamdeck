@@ -181,6 +181,10 @@ struct Values {
     /// Kaniel 2026-10-25: the free camera (bbport.ini free_camera, off by default): its hotkey
     /// (F7, or {Square} with {L3} held) flies the view apart from the player.
     std::atomic<bool> free_camera{false};
+    /// LINUX_FORK (Rijaak/BBSC---Linux-and-Steamdeck, 2026-12-07): the game's own Quit Game closes the
+    /// port once the title screen is back (bbport.ini quit_at_title, off by default): for streaming
+    /// and handhelds, where the title screen has no way out but the port's menu.
+    std::atomic<bool> quit_at_title{false};
     /// Kaniel 2026-10-19 ("make it opt in, so low vram cards will not prerender it", "an opt in
     /// option to view rendered in real time 3d map"): the map screen's 3D view (bbport.ini map_3d,
     /// Map3d*, off by default): prerendered pictures, or the models drawn live on the GPU.
