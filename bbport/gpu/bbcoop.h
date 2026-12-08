@@ -29,6 +29,9 @@ int bbcoop_player_in_world(void);
 
 /* LINUX_FORK: 1 while the game's cutscene player plays a cutscene (alone or in a party). */
 int bbcoop_cutscene_playing(void);
+/* LINUX_FORK (2026-12-07): how often the game's title menu has come up (its state's hook, counted by
+ * the team lobby): one more after the System menu's Quit Game, none during a lamp's loading screen. */
+unsigned long long bbcoop_title_visits(void);
 
 /* The window is closing: a game whose thread has stopped ticking writes a freeze report
  * (user/log/freeze-*.txt and .dmp) first. */

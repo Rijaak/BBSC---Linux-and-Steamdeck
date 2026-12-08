@@ -148,6 +148,7 @@ extern "C" void bbcoop_install(unsigned char* image, uint64_t eboot_size, void* 
 namespace Core::Bloodborne::Coop {
 u64 GetLocalPlayer();
 bool CutscenePlaying();
+u64 TeamTitleVisits();
 }
 
 // LINUX_FORK: 1 while the game's cutscene player plays a cutscene.
@@ -159,6 +160,11 @@ extern "C" int bbcoop_cutscene_playing(void) {
 // its player character): 0 on the title screen, its menus and loading screens.
 extern "C" int bbcoop_player_in_world(void) {
     return Core::Bloodborne::Coop::GetLocalPlayer() >= 0x10000 ? 1 : 0;
+}
+
+// LINUX_FORK (2026-12-07): the title menu's visits (bbcoop.h), for quit_at_title.
+extern "C" unsigned long long bbcoop_title_visits(void) {
+    return Core::Bloodborne::Coop::TeamTitleVisits();
 }
 
 extern "C" void bbcoop_crash_report(void* exception_pointers) {

@@ -8516,34 +8516,42 @@ bool MenuLetterboxWanted() {
 }
 
 // LINUX_FORK (Rijaak/BBSC---Linux-and-Steamdeck, 2026-12-07): with quit_at_title on, the port closes
-// once a save that was loaded is gone again and stays gone for QuitAtTitleSeconds (the title screen
-// after the game's Quit Game). The wait keeps a moment without the player's pointer from closing the
-// game; a save loaded again within it cancels. Asked every frame (Visible).
-constexpr double QuitAtTitleSeconds = 4.0;
+// once the game's title menu comes back after a save was played (the System menu's Quit Game, or
+// anything else that returns to the title). The title menu's own state counts its visits
+// (bbcoop_title_visits); a save gone alone is not enough, since a lamp's loading screen has no
+// player either (Wraith's log, 2026-12-07: "no save loaded" at every travel). QuitAtTitleSeconds
+// after the visit, so the game's save on quitting is written. Asked every frame (Visible).
+constexpr double QuitAtTitleSeconds = 3.0;
 void QuitAtTitle() {
     static bool was_in_world = false, sent = false;
-    static std::chrono::steady_clock::time_point left{};
+    static unsigned long long visits_in_world = 0;
+    static std::chrono::steady_clock::time_point seen{};
     if (sent) {
         return;
     }
-    const auto now = std::chrono::steady_clock::now();
+    const unsigned long long visits = bbcoop_title_visits();
     if (bbcoop_player_in_world() != 0) {
         was_in_world = true;
-        left = {};
+        visits_in_world = visits;
+        seen = {};
         return;
     }
-    if (!was_in_world || !BbSettings::Get().quit_at_title) {
-        left = {};
-        was_in_world = was_in_world && BbSettings::Get().quit_at_title;
+    if (!was_in_world || visits == visits_in_world) {
+        return; // never played yet, or a loading screen
+    }
+    if (!BbSettings::Get().quit_at_title) {
+        was_in_world = false; // back at the title with the setting off: the next play arms it again
         return;
     }
-    if (left == std::chrono::steady_clock::time_point{}) {
-        left = now;
+    const auto now = std::chrono::steady_clock::now();
+    if (seen == std::chrono::steady_clock::time_point{}) {
+        seen = now;
+        std::printf("Overlay: quit_at_title: the title menu is back\n");
         return;
     }
-    if (std::chrono::duration<double>(now - left).count() >= QuitAtTitleSeconds) {
+    if (std::chrono::duration<double>(now - seen).count() >= QuitAtTitleSeconds) {
         sent = true;
-        std::printf("Overlay: quit_at_title: the title screen is back, closing\n");
+        std::printf("Overlay: quit_at_title: closing\n");
         BbSettings::Save();
         SDL_Event quit{};
         quit.type = SDL_EVENT_QUIT;
