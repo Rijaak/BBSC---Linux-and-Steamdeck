@@ -4059,8 +4059,17 @@ class Launcher:
         """bb-probe --prepare-map in the background, its lines moving the bar; then the 3D map is on
         (Prerendered) unless the player chose Live."""
         dvdroot, user = self.map_folders()
-        probe = PORT_DIR / 'bin' / f'bb-probe{EXE}'
-        if dvdroot is None or not probe.is_file():
+        if dvdroot is None:
+            return
+        # LINUX_FORK (2026-12-07): bin/ as packaged, else out/ as build.sh leaves it (a source build's
+        # button did nothing: Komakozeee's report); and a message when the program is in neither.
+        places = (PORT_DIR / 'bin' / f'bb-probe{EXE}', PORT_DIR / 'out' / f'bb-probe{EXE}')
+        probe = next((place for place in places if place.is_file()), None)
+        if probe is None:
+            self.messagebox.showerror(_('3D map', '3D-карта'),
+                                      _('Could not prepare the map: the game program was not found in {}',
+                                        'Не удалось подготовить карту: программа игры не найдена в {}')
+                                      .format(' , '.join(str(place.parent) for place in places)))
             return
         self.preparing_map = True
         self.map_button.configure(state='disabled')
