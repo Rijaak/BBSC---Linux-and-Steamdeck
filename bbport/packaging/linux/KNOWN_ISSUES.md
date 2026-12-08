@@ -34,6 +34,20 @@ every entry and is still `-rwxr-xr-x`, then start Steam and check the library. T
 `steam_button.configure(state='disabled')` block in `bbport_launcher_win.py` (Saves and shortcuts card) and
 the README note.
 
+## 1.5.0.5.1: Quit Game can close the game, the map button on source builds
+
+On top of 1.5.0.5 (the same co-op release, 1.5.0):
+- **"Quit Game closes the game" (off by default; the port's menu, L3+R3, beside the free camera hotkey).**
+  With it on, the game's own System > Quit Game closes the game three seconds after the title menu
+  is back, for streaming and handhelds where the title screen has no way out but the port's menu.
+  It waits for the title menu itself (the co-op lobby's hook on it): a lamp's loading screen, which
+  has no player either, does not close the game. Anything else that returns to the title closes it
+  too. **Not yet tested in a game** when this was written; where the co-op hooks are not in, the
+  setting does nothing.
+- **The launcher's map button looks in out/ as well as bin/** for the game program and says so when
+  it is in neither. Before, on a source build (the program in out/), the button did nothing, with no
+  message (Komakozeee's report, 2026-12).
+
 ## 1.5.0.5: one game at a time, the standard zlib, Tutuzaooo's texture budget
 
 On top of 1.5.0.4:
