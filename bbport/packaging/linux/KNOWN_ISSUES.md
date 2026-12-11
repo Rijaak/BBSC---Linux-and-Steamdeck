@@ -42,8 +42,10 @@ On top of 1.5.0.5 (the same co-op release, 1.5.0):
   is back, for streaming and handhelds where the title screen has no way out but the port's menu.
   It waits for the title menu itself (the co-op lobby's hook on it): a lamp's loading screen, which
   has no player either, does not close the game. Anything else that returns to the title closes it
-  too. **Not yet tested in a game** when this was written; where the co-op hooks are not in, the
-  setting does nothing.
+  too. Tested 2026-12-10 on a Steam Deck (Linux build): the game stayed open through lamp travel and
+  closed after Quit Game, the log reading "quit_at_title: the title menu is back" then "closing".
+  Not tested on Windows when this was written. Where the co-op hooks are not in, the setting does
+  nothing.
 - **The launcher's map button looks in out/ as well as bin/** for the game program and says so when
   it is in neither. Before, on a source build (the program in out/), the button did nothing, with no
   message (Komakozeee's report, 2026-12).

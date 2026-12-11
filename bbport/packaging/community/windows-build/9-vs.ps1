@@ -3,7 +3,7 @@ $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProto
 function Say($t) { "$(Get-Date -Format HH:mm:ss) $t" | Add-Content $log -Encoding utf8 }
 $inno='C:\bbwork\dl\innosetup.exe'
 if (-not (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) {
-    Invoke-WebRequest 'https://jrsoftware.org/download.php/is.exe?site=1' -OutFile $inno -UseBasicParsing
+    Invoke-WebRequest 'https://files.jrsoftware.org/is/6/innosetup-6.4.3.exe' -OutFile $inno -UseBasicParsing
     $p = Start-Process $inno -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ALLUSERS' -Wait -PassThru
     Say "inno exit $($p.ExitCode) $(Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')"
 }
