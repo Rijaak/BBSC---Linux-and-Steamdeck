@@ -75,7 +75,10 @@ DEFAULTS = {'game': '', 'update': '', 'role': 'guest', 'host_ip': '', 'account':
             # server).
             'server_type': 'local', 'global_name': '', 'global_server': '',
             # Kaniel 2026-11-06: '1' once the player answered the launcher's offer of the public server.
-            'public_asked': ''}
+            'public_asked': '',
+            # 1.5.0.5.2: '0' leaves the host's server to Start server; anything else starts it with the game
+            # whenever this PC is the host (auto_host).
+            'auto_host': '1'}
 # Kaniel 2026-11-11: no party settings here at all ("fully remove it from launcher"): the enemies, Rot,
 # travelling together and the boss tempo are the team's rules, its leader's on the game's team screen
 # (Team settings), kept by the game in TEAM_RULES_FILE of its user folder. What an older launcher kept of
@@ -265,11 +268,86 @@ def vpn_name(value):
 
 
 def own_addresses():
-    """This PC's IPv4 addresses (every adapter's, on Windows), [] when they cannot be read."""
+    """This PC's IPv4 addresses (every adapter's), [] when they cannot be read. On Linux the host's name
+    often gives 127.0.1.1 alone, so the adapters are asked too (`ip -4 -o addr`: the Steam Deck's Wi-Fi and
+    Tailscale addresses)."""
     try:
-        return socket.gethostbyname_ex(socket.gethostname())[2]
+        found = list(socket.gethostbyname_ex(socket.gethostname())[2])
     except OSError:
+        found = []
+    if sys.platform != 'win32':
+        try:
+            out = subprocess.run(['ip', '-4', '-o', 'addr', 'show'], capture_output=True, text=True, timeout=5).stdout
+        except (OSError, subprocess.SubprocessError):
+            out = ''
+        for address in re.findall(r'\binet (\d{1,3}(?:\.\d{1,3}){3})/', out):
+            if address not in found:
+                found.append(address)
+    return found
+
+
+# --- the host code (1.5.0.5.2): the host's address as a short word to send to friends -----------------
+# 'YT-' and eight letters and digits: the four numbers of the address and one check number, so a
+# mistyped code is refused instead of pointing at another PC. It holds nothing else (no name, no
+# password): whoever has it knows the host's address, as with the address itself.
+HOST_CODE = re.compile(r'YT[-\s]?([A-Z2-7]{4})[-\s]?([A-Z2-7]{4})', re.IGNORECASE)
+
+
+def _host_code_check(packed):
+    return (sum((index + 1) * byte for index, byte in enumerate(packed)) + 0x59) & 0xFF
+
+
+def host_code(host_ip):
+    """The host code of an address ('YT-ABCD-EFGH'), '' when it is not one friends can reach (valid_ip)."""
+    if not valid_ip(host_ip):
+        return ''
+    import base64
+    packed = ipaddress.IPv4Address(host_ip).packed
+    letters = base64.b32encode(packed + bytes([_host_code_check(packed)])).decode('ascii')
+    return f'YT-{letters[:4]}-{letters[4:]}'
+
+
+def host_from_code(text):
+    """The address a host code stands for, '' when `text` is not a whole, correct host code."""
+    match = HOST_CODE.fullmatch((text or '').strip())
+    if not match:
+        return ''
+    import base64
+    try:
+        raw = base64.b32decode((match.group(1) + match.group(2)).upper())
+    except ValueError:
+        return ''
+    address = str(ipaddress.IPv4Address(raw[:4]))
+    return address if raw[4] == _host_code_check(raw[:4]) and valid_ip(address) else ''
+
+
+def hosting_address(addresses=None):
+    """The address of this PC to host on, as friends would reach it: a VPN's first (Radmin VPN, Tailscale),
+    else the home network's; '' without one."""
+    addresses = own_addresses() if addresses is None else addresses
+    vpn = vpn_addresses(addresses)
+    if vpn:
+        return vpn[0][1]
+    return next((ip for ip in addresses if valid_ip(ip)), '')
+
+
+def hosts_here(settings):
+    """Whether these settings make this PC the host of its own world: Local, and the host's address is
+    this PC's own."""
+    return settings.get('server_type') != 'global' and is_this_pc(settings.get('host_ip', ''))
+
+
+def auto_host(install, settings, start=None, running=None):
+    """1.5.0.5.2: the host's server starts with the game. When these settings host here ('auto_host' not
+    '0') and no server runs yet, starts it (start_servers) and returns what it said; [] when there was
+    nothing to do. PLAY and the Steam shortcut both call it, so the host presses nothing."""
+    if settings.get('auto_host', '1') == '0' or not hosts_here(settings):
         return []
+    if (running or servers_running)() and port_open(BACKEND_PORT):
+        return []
+    if not (server_folder(install) / SERVER_EXE).is_file():
+        return ['This install has no co-op server to start.']
+    return (start or start_servers)(install, settings['host_ip'])
 
 
 def vpn_addresses(addresses=None):
