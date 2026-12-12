@@ -94,9 +94,20 @@ STEAM DECK MEMORY (UMA frame buffer)
   with: cat /sys/class/drm/card*/device/mem_info_vram_total  (4294967296 is 4 GB). If it shows
   1 GB, set it again in the BIOS (hold Volume Up and press Power, Setup Utility > Advanced).
 
-HOSTING
-  Hosting the co-op server from Linux is not in this build yet. Join the public server
-  (play.seamlesshunt.com) or a Windows host.
+HOSTING YOUR OWN WORLD (new in 1.5.0.5.2, no public server needed)
+  This build carries the co-op server (server/shadnet). To host:
+    1. BLauncher > Co-op setup > Local > "Host on this PC". It fills in this PC's own address
+       (Tailscale or Radmin VPN first, else the home network's).
+    2. Send your friends the host code shown under the field (YT-XXXX-XXXX, "Copy host code").
+    3. Press PLAY, or start from Steam. The server starts with the game and stops once the game
+       and the launcher are closed. No Start server press is needed (the buttons are still there).
+  To join: paste the host's code (or address) into the same field and press PLAY.
+  The host code is only the host's address written short: it holds no password.
+  Who can reach you: friends on the same VPN (Tailscale, Radmin VPN) or the same home network.
+  Without a VPN the launcher asks the router to open the ports (UPnP); many routers refuse.
+  Ports: TCP 31313, 31315, 20443 and UDP 31314. The traffic is not encrypted: use a VPN you trust.
+  Everyone in a team must be on co-op release 1.5.0, Windows or Linux.
+  To turn the automatic start off: "auto_host": "0" in user/coop.json.
 
 WHERE THINGS ARE
   Saves, settings and logs: user/ in this folder. The game's log: user/log/.

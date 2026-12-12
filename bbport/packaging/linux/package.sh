@@ -100,6 +100,17 @@ cp -a "$windows"/tools/. "$stage/tools/"
 for item in patches backend fsr4_shaders licenses launcher event-reference.json CREDITS.txt LICENSE README.md; do
     cp -a "$windows/$item" "$stage/"
 done
+# 1.5.0.5.2: the co-op server (shadnet, built from ../server against a static Qt 6.8: docs in
+# packaging/linux/README-Linux.txt), so a Linux PC or a Steam Deck hosts its own world.
+shadnet=${SHADNET:-../server/build/shadnet}
+[ -x "$shadnet" ] || { echo "no co-op server at $shadnet: build ../server first (ninja -C ../server/build shadnet)" >&2; exit 1; }
+mkdir -p "$stage/server"
+cp "$shadnet" "$stage/server/shadnet"
+strip "$stage/server/shadnet"
+cp ../tools/release/kit/server/shadnet.cfg "$stage/server/"
+for lib in $(ldd "$shadnet" | awk '/libbrotli/ {print $3}'); do cp -L "$lib" "$stage/server/"; done
+patchelf --set-rpath '$ORIGIN' "$stage/server/shadnet"
+ldd "$stage/server/shadnet" | grep 'not found' && { echo "the co-op server misses the libraries above" >&2; exit 1; }
 cp -a packaging/linux/README-Linux.txt packaging/linux/KNOWN_ISSUES.md packaging/linux/run-game.sh "$stage/"
 chmod +x "$stage/run-game.sh"
 release=$(echo "$version" | cut -d. -f1-3)

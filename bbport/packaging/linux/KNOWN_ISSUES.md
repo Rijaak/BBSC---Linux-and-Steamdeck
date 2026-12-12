@@ -34,6 +34,24 @@ every entry and is still `-rwxr-xr-x`, then start Steam and check the library. T
 `steam_button.configure(state='disabled')` block in `bbport_launcher_win.py` (Saves and shortcuts card) and
 the README note.
 
+## 1.5.0.5.2: host your own world from any PC, host codes
+
+On top of 1.5.0.5.1 (the same co-op release, 1.5.0, so it plays with every 1.5.0 game):
+- **The co-op server is in the Linux package** (`server/shadnet`, built from this source against a
+  static Qt 6.8.3, so its web services are in). A Linux PC or a Steam Deck can host.
+- **The host's server starts with the game.** When Co-op setup is on Local and the host's address is
+  this PC's own, PLAY and the Steam shortcut start the server if none runs, and it stops once the game
+  and the launcher are closed. `"auto_host": "0"` in user/coop.json turns that off. Start server and
+  Stop server still work.
+- **Host codes.** "Host on this PC" fills in this PC's address; the line under the field shows a code
+  (YT-XXXX-XXXX) to send to friends, who paste it in the same field. The code is the address and a
+  check number, nothing else.
+- This is not Nightwatch's peer-to-peer: the players still meet through the host's server, and the
+  host must be reachable (same VPN, same home network, or opened router ports).
+- **Tested so far, on the build machine only:** the server builds, starts from the package and answers
+  on its ports; the launcher's automatic start and stop; the codes. **Not yet tested:** a game
+  joining a Linux-hosted server, a session between two devices, the new launcher controls on screen.
+
 ## 1.5.0.5.1: Quit Game can close the game, the map button on source builds
 
 On top of 1.5.0.5 (the same co-op release, 1.5.0):

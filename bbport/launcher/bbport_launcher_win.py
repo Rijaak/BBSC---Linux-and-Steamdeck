@@ -4206,6 +4206,14 @@ class Launcher:
         cell = self.coop_host_cell = self.cell(page, 1, 0, _("Host's IP address (VPN or public; the host types their own)",
                                                              'IP хоста (VPN или внешний; хост вводит свой)'), span=2)
         ttk.Entry(cell, textvariable=var('host_ip')).pack(fill='x')
+        # 1.5.0.5.2: the field takes a host code too (YT-XXXX-XXXX); Host on this PC types this PC's own
+        # address, and the line under it gives the code to send to friends.
+        row = tk.Frame(cell, bg=cell['bg'])
+        row.pack(fill='x', pady=(px(6), 0))
+        self.button(row, _('Host on this PC', 'Хост на этом ПК'), self.coop_host_here).pack(side='left')
+        self.coop_code_copy = self.button(row, _('Copy host code', 'Скопировать код хоста'), self.coop_copy_code)
+        self.coop_code_line = self.label(row, '', 'small', MUTED, bg=cell['bg'])
+        self.coop_code_line.pack(side='left', padx=(px(12), 0))
         # A public server (docs/HOSTED_SERVER.md) goes in the same field, by its name or address.
         self.flow(cell, _(bbport_coop.PUBLIC_SERVER_HELP), 'small', MUTED).pack(fill='x', pady=(px(4), 0))
         # No account name or password (phase 11): the player's id is made once and kept in coop.json,
@@ -4772,6 +4780,45 @@ class Launcher:
             self.root.clipboard_clear()
             self.root.clipboard_append(upnp['public'])
 
+    def coop_host_here(self):
+        """Host on this PC: this PC's own address goes into the host's field (a VPN's first)."""
+        address = bbport_coop.hosting_address()
+        if not address:
+            self.messagebox.showerror('Bloodborne', _('This PC has no network address yet: connect it first.',
+                                                      'У этого ПК пока нет сетевого адреса: подключите его.'))
+            return
+        self.coop_vars['host_ip'].set(address)
+
+    def coop_copy_code(self):
+        code = bbport_coop.host_code(self.coop.get('host_ip', ''))
+        if code:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(code)
+
+    def coop_code_follows(self):
+        """The line under the host's field: who hosts, and the host code to send to friends."""
+        line = getattr(self, 'coop_code_line', None)
+        if line is None:
+            return
+        host_ip = self.coop.get('host_ip', '')
+        code = bbport_coop.host_code(host_ip)
+        if code and bbport_coop.is_this_pc(host_ip):
+            if self.coop_has_server():
+                text = _('You host. The server starts with the game. Host code for friends: {}',
+                         'Вы хост. Сервер запускается вместе с игрой. Код хоста для друзей: {}').format(code)
+            else:
+                text = _('This install has no co-op server, so it cannot host.',
+                         'В этой установке нет сервера кооператива, хостить нельзя.')
+            self.coop_code_copy.pack(side='left', padx=(self.px(8), 0), before=line)
+        elif code:
+            text = _("You join this host's world.", 'Вы входите в мир этого хоста.')
+            self.coop_code_copy.pack_forget()
+        else:
+            text = _("Paste a friend's host code (YT-XXXX-XXXX) or address above, or press Host on this PC.",
+                     'Вставьте код хоста друга (YT-XXXX-XXXX) или адрес выше либо нажмите «Хост на этом ПК».')
+            self.coop_code_copy.pack_forget()
+        line.configure(text=text)
+
     def coop_use_own_vpn(self):
         if self.coop_own_vpn:
             self.coop_vars['host_ip'].set(self.coop_own_vpn)
@@ -4855,6 +4902,12 @@ class Launcher:
             return
         for key, v in self.coop_vars.items():
             self.coop[key] = v.get().strip()
+        # 1.5.0.5.2: a pasted host code becomes the address it stands for.
+        decoded = bbport_coop.host_from_code(self.coop.get('host_ip', ''))
+        if decoded:
+            self.coop['host_ip'] = decoded
+            self.coop_vars['host_ip'].set(decoded)
+        self.coop_code_follows()
         # The map's page names the game folder too: it asks again when the folder changes.
         if getattr(self, 'map_game_seen', None) != self.coop.get('game'):
             self.map_game_seen = self.coop.get('game')
@@ -5172,6 +5225,27 @@ class Launcher:
                 self.coop_say(' '.join(said), MUTED)
         threading.Thread(target=work, daemon=True).start()
 
+    def coop_auto_host(self, settings):
+        """1.5.0.5.2, off the window's thread: PLAY starts the host's server when this PC hosts and none
+        runs yet (bbport_coop.auto_host), asks the router as Start server does, and says so. A failure
+        never stops the game from starting: the team screen says when it cannot reach a server."""
+        try:
+            said = bbport_coop.auto_host(PORT_DIR, settings)
+        except Exception as error:  # noqa: BLE001
+            said = [_('The co-op server did not start: {}', 'Сервер кооператива не запустился: {}').format(error)]
+        if not said:
+            return
+        said = [_(line) for line in said]
+        state = bbport_coop.server_state()
+        text, color = {'running': (_('Running', 'Работает'), OK),
+                       'no_backend': (_(bbport_coop.NO_BACKEND_TEXT), CAUTION)}.get(
+            state, (_('Not running', 'Не работает'), BAD))
+        if getattr(self, 'coop_server_line', None) is not None:
+            self.ui_calls.put(lambda: self.coop_server_line.configure(text=text, fg=color))
+        if state != 'stopped' and bbport_coop.wants_router(settings.get('host_ip', '')):
+            said.append(self.coop_open_router())
+        self.coop_say(' '.join(said), MUTED)
+
     def coop_open_router(self):
         """Off the window's thread: asks the router to forward the host's ports (UPnP) and says what came of
         it. On a VPN address the friends come over the VPN and the router is left alone."""
@@ -5282,6 +5356,7 @@ class Launcher:
         failed, note, root = None, '', None
         try:
             self.coop_firewall()
+            self.coop_auto_host(settings)
             # Kaniel 2026-10-25: the saves as this session finds them, to come back to (Restore saves).
             try:
                 bbport_coop.back_up_saves(PORT_DIR, 'before PLAY')
@@ -7775,6 +7850,14 @@ def play_coop_without_window(app):
             bbport_coop.back_up_saves(PORT_DIR, 'before PLAY')
         except OSError:
             pass  # a full disk or a locked file costs this one copy, not the game
+        # 1.5.0.5.2: the host's server starts with the game here too (the Steam shortcut, Bloodborne.exe).
+        hosted = []
+        try:
+            hosted = bbport_coop.auto_host(PORT_DIR, bbport_coop.played_settings(coop))
+            if hosted and bbport_coop.servers_running() and bbport_coop.wants_router(coop.get('host_ip', '')):
+                bbport_upnp.open_ports()
+        except Exception:  # noqa: BLE001 - the game still starts; its team screen says what is missing
+            pass
         settings, root, _note = bbport_coop.launch_settings(PORT_DIR, bbport_coop.played_settings(coop),
                                                             say=lambda _text: None, on_prepared=prepared)
     except bbport_coop.UnknownServer as error:
@@ -7787,7 +7870,14 @@ def play_coop_without_window(app):
     threading.Thread(target=bbport_coop.send_reports, args=(PORT_DIR, dict(settings)), daemon=True).start()
     settings = dict(settings, unlocked_fps='1' if bbport_coop.unlocked_fps(app.get('fps_mode')) else '')
     env = bbport_coop.game_environment(game_environment(app), settings, PORT_DIR, root)
-    return start_game(run_command(), env, log_path).wait()
+    code = start_game(run_command(), env, log_path).wait()
+    if hosted:
+        # The server this start made goes once nothing of this install uses it (as the launcher's does).
+        try:
+            bbport_coop.stop_servers_later(PORT_DIR, stop_servers_command())
+        except Exception:  # noqa: BLE001
+            pass
+    return code
 
 
 def update_ignore(target):
