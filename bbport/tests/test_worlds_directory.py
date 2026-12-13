@@ -12,6 +12,13 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import bbport_worlds as worlds  # noqa: E402
 import worlds_directory as directory  # noqa: E402
 
+
+
+def tearDownModule():
+    # urlopen keeps a process-wide opener once used; tests/test_coop_launcher.py checks it is untouched.
+    urllib.request._opener = None
+
+
 ID_A, ID_B = 'a' * 16, 'b' * 16
 TOKEN_A, TOKEN_B = '1' * 32, '2' * 32
 
