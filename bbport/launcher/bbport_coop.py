@@ -78,7 +78,11 @@ DEFAULTS = {'game': '', 'update': '', 'role': 'guest', 'host_ip': '', 'account':
             'public_asked': '',
             # 1.5.0.5.2: '0' leaves the host's server to Start server; anything else starts it with the game
             # whenever this PC is the host (auto_host).
-            'auto_host': '1'}
+            'auto_host': '1',
+            # 1.5.0.5.3, the worlds list (bbport_worlds): the directory's address ('' = none set up),
+            # '1' lists this PC's world while it hosts (off by default: it shows the internet address),
+            # the name shown, and this install's entry (made the first time it lists).
+            'directory': '', 'list_world': '0', 'world_name': '', 'world_id': '', 'world_token': ''}
 # Kaniel 2026-11-11: no party settings here at all ("fully remove it from launcher"): the enemies, Rot,
 # travelling together and the boss tempo are the team's rules, its leader's on the game's team screen
 # (Team settings), kept by the game in TEAM_RULES_FILE of its user folder. What an older launcher kept of
