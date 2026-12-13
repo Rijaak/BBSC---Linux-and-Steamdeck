@@ -109,6 +109,14 @@ HOSTING YOUR OWN WORLD (new in 1.5.0.5.2, no public server needed)
   Everyone in a team must be on co-op release 1.5.0, Windows or Linux.
   To turn the automatic start off: "auto_host": "0" in user/coop.json.
 
+WORLDS OPEN NOW (new in 1.5.0.5.3)
+  Co-op setup > Local > "Worlds open now" lists worlds whose hosts chose to show them, and which of
+  them this PC can reach. Join fills in the host's address; then press PLAY.
+  To show yours: the same window > "List my world while I host" (off by default). It shows your
+  world's name and your internet address to everyone who opens the list.
+  A listed world can be joined by people outside your network only if your router opened the ports.
+  The list needs a directory's address ("Worlds list address"); none is built in yet.
+
 WHERE THINGS ARE
   Saves, settings and logs: user/ in this folder. The game's log: user/log/.
   Saves: user/savedata/1/CUSA03173/ (the game backs them up to user/save-backups/ every 10 min).

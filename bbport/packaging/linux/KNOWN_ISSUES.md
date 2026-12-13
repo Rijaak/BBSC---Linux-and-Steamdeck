@@ -34,6 +34,29 @@ every entry and is still `-rwxr-xr-x`, then start Steam and check the library. T
 `steam_button.configure(state='disabled')` block in `bbport_launcher_win.py` (Saves and shortcuts card) and
 the README note.
 
+## 1.5.0.5.3: worlds open now (a list of hosted worlds), host codes that say how far they reach
+
+On top of 1.5.0.5.2 (launcher only: the game and the server are the same programs):
+- **Worlds open now** (Co-op setup, Local): a list of worlds whose hosts chose to list them, with a
+  check of which ones this PC can reach, and Join. Each world still runs on its host's own PC; the
+  list is kept by a small directory service (`tools/worlds_directory.py`, or the Cloudflare Worker
+  in `tools/worlds-worker/`), which holds no accounts and carries no game traffic.
+- **List my world while I host**, off by default: it shows the world's name and the host's internet
+  address to everyone who opens the list. The address is the one the directory saw the announcement
+  come from; a launcher cannot list somebody else's.
+- **No directory is built in yet.** Until one is deployed and its address is put in the worlds
+  window (coop.json `directory`), the list is empty and nothing is announced.
+- **Host codes.** With a VPN the code is the VPN address' (as before). Without one, the code is the
+  internet address' once the router opened the ports or the directory told the launcher its
+  address; otherwise the launcher now says the code works on the home network only. 1.5.0.5.2 called
+  a home-network code a "code for friends".
+- A listed world can be joined by a stranger only when the host's router lets them in (opened
+  ports). Hole punching is not in: it needs the game's two HTTP ports moved onto the link first.
+- **Tested so far, on the build machine only:** the directory's rules (Python and Worker versions,
+  the Worker in Cloudflare's local runtime), the launcher's calls against a real directory, the
+  windows on a virtual screen. **Not yet tested:** a deployed directory, two launchers on two
+  networks, joining a listed world in a game.
+
 ## 1.5.0.5.2: host your own world from any PC, host codes
 
 On top of 1.5.0.5.1 (the same co-op release, 1.5.0, so it plays with every 1.5.0 game):

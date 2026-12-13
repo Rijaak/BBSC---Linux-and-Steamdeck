@@ -225,6 +225,7 @@ import bbport_steam  # noqa: E402
 import bbport_coop  # noqa: E402
 import bbport_auth  # noqa: E402
 import bbport_upnp  # noqa: E402
+import bbport_worlds  # noqa: E402
 import bbport_support  # noqa: E402
 
 LANG = 'en'
@@ -4211,9 +4212,10 @@ class Launcher:
         row = tk.Frame(cell, bg=cell['bg'])
         row.pack(fill='x', pady=(px(6), 0))
         self.button(row, _('Host on this PC', 'Хост на этом ПК'), self.coop_host_here).pack(side='left')
+        self.button(row, _('Worlds open now', 'Открытые миры'), self.open_worlds).pack(side='left', padx=(px(8), 0))
         self.coop_code_copy = self.button(row, _('Copy host code', 'Скопировать код хоста'), self.coop_copy_code)
-        self.coop_code_line = self.label(row, '', 'small', MUTED, bg=cell['bg'])
-        self.coop_code_line.pack(side='left', padx=(px(12), 0))
+        self.coop_code_line = self.flow(cell, '', 'small', MUTED)
+        self.coop_code_line.pack(fill='x', pady=(px(6), 0))
         # A public server (docs/HOSTED_SERVER.md) goes in the same field, by its name or address.
         self.flow(cell, _(bbport_coop.PUBLIC_SERVER_HELP), 'small', MUTED).pack(fill='x', pady=(px(4), 0))
         # No account name or password (phase 11): the player's id is made once and kept in coop.json,
@@ -4790,34 +4792,283 @@ class Launcher:
         self.coop_vars['host_ip'].set(address)
 
     def coop_copy_code(self):
-        code = bbport_coop.host_code(self.coop.get('host_ip', ''))
+        code = getattr(self, 'coop_code_shown', '')
         if code:
             self.root.clipboard_clear()
             self.root.clipboard_append(code)
 
+    def coop_public_address(self):
+        """This PC's internet address when friends can use it: the one the worlds directory saw while this
+        world is listed, else the router's once it opened the co-op ports (UPnP); '' when neither."""
+        announcer = getattr(self, 'coop_announcer', None)
+        if announcer is not None and announcer.alive() and announcer.address:
+            return announcer.address
+        upnp = getattr(self, 'coop_upnp', None) or {}
+        return upnp.get('public', '') if upnp.get('state') == 'open' else ''
+
     def coop_code_follows(self):
-        """The line under the host's field: who hosts, and the host code to send to friends."""
+        """The line under the host's field: who hosts, and the host code to send to friends. 1.5.0.5.3: the
+        code is the internet address' when there is one friends can use, and the line says plainly how far
+        a code reaches (1.5.0.5.2 called a home-network address' code a code for friends)."""
         line = getattr(self, 'coop_code_line', None)
         if line is None:
             return
         host_ip = self.coop.get('host_ip', '')
         code = bbport_coop.host_code(host_ip)
+        shown = ''
         if code and bbport_coop.is_this_pc(host_ip):
-            if self.coop_has_server():
-                text = _('You host. The server starts with the game. Host code for friends: {}',
-                         'Вы хост. Сервер запускается вместе с игрой. Код хоста для друзей: {}').format(code)
-            else:
+            if not self.coop_has_server():
                 text = _('This install has no co-op server, so it cannot host.',
                          'В этой установке нет сервера кооператива, хостить нельзя.')
-            self.coop_code_copy.pack(side='left', padx=(self.px(8), 0), before=line)
+            elif bbport_coop.vpn_name(host_ip):
+                shown = code
+                text = _('You host. The server starts with the game. Host code for friends on your {} network: {}',
+                         'Вы хост. Сервер запускается вместе с игрой. Код хоста для друзей в вашей сети {}: {}'
+                         ).format(bbport_coop.vpn_name(host_ip), code)
+            elif self.coop_public_address():
+                shown = bbport_coop.host_code(self.coop_public_address())
+                text = _('You host. The server starts with the game. Host code for friends anywhere: {}  '
+                         '(on your home network: {})',
+                         'Вы хост. Сервер запускается вместе с игрой. Код хоста для друзей где угодно: {}  '
+                         '(в домашней сети: {})').format(shown, code)
+            else:
+                shown = code
+                text = _('You host. The server starts with the game. This host code works on your home network '
+                         'only: {}. Friends elsewhere need a VPN, or your router must open the ports (the launcher '
+                         'asks it when the server starts).',
+                         'Вы хост. Сервер запускается вместе с игрой. Этот код хоста работает только в домашней '
+                         'сети: {}. Друзьям в других сетях нужен VPN, либо роутер должен открыть порты (лаунчер '
+                         'просит его при запуске сервера).').format(code)
         elif code:
             text = _("You join this host's world.", 'Вы входите в мир этого хоста.')
-            self.coop_code_copy.pack_forget()
         else:
             text = _("Paste a friend's host code (YT-XXXX-XXXX) or address above, or press Host on this PC.",
                      'Вставьте код хоста друга (YT-XXXX-XXXX) или адрес выше либо нажмите «Хост на этом ПК».')
+        self.coop_code_shown = shown
+        if shown:
+            self.coop_code_copy.pack(side='left', padx=(self.px(8), 0))
+        else:
             self.coop_code_copy.pack_forget()
         line.configure(text=text)
+
+    # --- 1.5.0.5.3: the worlds list (bbport_worlds) ---------------------------------------------------
+    def coop_list_world(self):
+        """Puts this PC's world on the list while its server runs, when the host chose that (off the
+        window's thread or on it: it only starts a thread). The entry goes when the server stops or the
+        switch is turned off."""
+        announcer = getattr(self, 'coop_announcer', None)
+        if announcer is not None and announcer.alive():
+            return
+        settings = self.coop
+        if not bbport_worlds.wants_listing(settings, bbport_coop.hosts_here(settings)) or not bbport_coop.servers_running():
+            return
+
+        def said(state, text):
+            self.coop_listing = (state, text)
+            self.ui_calls.put(self.coop_code_follows)
+
+        self.coop_announcer = bbport_worlds.list_world(
+            settings, bbport_coop.release_version_of(PORT_DIR),
+            lambda: self.coop.get('list_world') == '1' and bbport_coop.servers_running(), said,
+            lambda changed: bbport_coop.save_settings(PORT_DIR, changed))
+
+    def coop_listing_said(self):
+        """The worlds window's line on this PC's own entry."""
+        state, text = getattr(self, 'coop_listing', ('', ''))
+        announcer = getattr(self, 'coop_announcer', None)
+        if self.coop.get('list_world') != '1':
+            return _('Your world is not listed.', 'Ваш мир не в списке.'), MUTED
+        if not bbport_worlds.directory_url(self.coop):
+            return _('No worlds list is set up yet: enter its address below.',
+                     'Список миров ещё не настроен: введите его адрес ниже.'), CAUTION
+        if announcer is None or not announcer.alive():
+            return _('Your world will be listed while you host (it appears when the server starts).',
+                     'Ваш мир будет в списке, пока вы хостите (появится при запуске сервера).'), MUTED
+        if state == 'listed':
+            return _('Your world is listed as {} at {}.', 'Ваш мир в списке как {} по адресу {}.').format(
+                bbport_worlds.world_name(self.coop), text), OK
+        if state == 'refused':
+            return _('The worlds list did not take your world: {}', 'Список миров не принял ваш мир: {}').format(text), BAD
+        return _('The worlds list cannot be reached right now.', 'Список миров сейчас недоступен.'), CAUTION
+
+    def open_worlds(self):
+        """Worlds open now: the directory's list, with a check of which ones this PC can reach, Join, and
+        the host's own choice to be listed."""
+        tk, ttk, px = self.tk, self.ttk, self.px
+        win = tk.Toplevel(self.root)
+        win.title(_('Worlds open now', 'Открытые миры'))
+        win.configure(bg=PANEL)
+        win.transient(self.root)
+        body = tk.Frame(win, bg=PANEL)
+        body.pack(fill='both', expand=True, padx=px(26), pady=px(22))
+        self.label(body, _('Worlds open now', 'Открытые миры'), 'h2', bg=PANEL).pack(anchor='w')
+        self.label(body, _('Hosts who chose to list their world. Each one runs on its host\'s own PC: joining '
+                           'connects you straight to them, and it only works when their router lets you in.',
+                           'Хосты, которые решили показать свой мир. Каждый мир работает на ПК своего хоста: '
+                           'вы подключаетесь напрямую к нему, и это работает, только если его роутер вас пускает.'),
+                   'small', MUTED, PANEL, wraplength=px(620), justify='left').pack(anchor='w', pady=(px(4), px(14)))
+        listing = tk.Listbox(body, height=8, activestyle='none', exportselection=False, bg=CARD, fg=TEXT,
+                             selectbackground=ACCENT_DEEP, selectforeground=GOLD, highlightthickness=1,
+                             highlightbackground=LINE, highlightcolor=LINE_HI, relief='flat', bd=0,
+                             font=self.fonts['body'])
+        listing.pack(fill='both', expand=True)
+        note = self.label(body, '', 'small', MUTED, PANEL, wraplength=px(620), justify='left')
+        note.pack(anchor='w', pady=(px(10), 0))
+        found, reach, alive = [], {}, {'on': True}
+        release = bbport_coop.release_version_of(PORT_DIR)
+
+        def line(world):
+            state = reach.get(world['id'])
+            where = (_('checking…', 'проверка…') if state is None else
+                     _('can be joined', 'можно войти') if state else
+                     _("can't be reached from here", 'отсюда недоступен'))
+            other = '' if not world['release'] or not release or world['release'] == release else \
+                '   ·   ' + _('another release ({})', 'другая версия ({})').format(world['release'])
+            return f"  {world['name']}   ·   {where}{other}"
+
+        def draw():
+            if not alive['on']:
+                return
+            chosen = listing.curselection()
+            listing.delete(0, 'end')
+            for world in found:
+                listing.insert('end', line(world))
+            if found:
+                listing.selection_set(chosen[0] if chosen and chosen[0] < len(found) else 0)
+            picked()
+
+        def picked(*_args):
+            chosen = listing.curselection()
+            ok = bool(found and chosen and reach.get(found[chosen[0]]['id']))
+            join.configure(state='normal' if ok else 'disabled')
+
+        def probe(world):
+            reach[world['id']] = bbport_worlds.reachable(world['address'], bbport_coop.WEBAPI_PORT)
+            self.ui_calls.put(draw)
+
+        def fetched(worlds, error):
+            if not alive['on']:
+                return
+            refresh.configure(state='normal')
+            if error:
+                note.configure(text=_('The worlds list cannot be reached right now.',
+                                      'Список миров сейчас недоступен.'), fg=CAUTION)
+                return
+            own = self.coop.get('world_id', '')
+            found[:] = [world for world in worlds if world['id'] != own]
+            for world in found:
+                if world['id'] not in reach:
+                    threading.Thread(target=probe, args=(world,), daemon=True).start()
+            note.configure(text=_('No worlds are listed right now.', 'Сейчас в списке нет миров.') if not found else '',
+                           fg=MUTED)
+            draw()
+
+        def load():
+            url = bbport_worlds.directory_url(self.coop)
+            if not url:
+                found[:] = []
+                draw()
+                note.configure(text=_('No worlds list is set up yet: enter its address below.',
+                                      'Список миров ещё не настроен: введите его адрес ниже.'), fg=CAUTION)
+                return
+            refresh.configure(state='disabled')
+            note.configure(text=_('Reading the list…', 'Чтение списка…'), fg=MUTED)
+            reach.clear()
+
+            def work():
+                try:
+                    worlds, error = bbport_worlds.worlds(url), None
+                except (OSError, ValueError) as failed:
+                    worlds, error = [], failed
+                self.ui_calls.put(lambda: fetched(worlds, error))
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def go():
+            world = found[listing.curselection()[0]]
+            self.coop_vars['server_type'].set('local')
+            self.coop_vars['host_ip'].set(world['address'])
+            close()
+            self.coop_say(_("Press PLAY to join {}'s world.", 'Нажмите ИГРАТЬ, чтобы войти в мир {}.').format(
+                world['name']), MUTED)
+
+        listing.bind('<<ListboxSelect>>', picked)
+        listing.bind('<Double-Button-1>', lambda _e: join.cget('state') == 'normal' and go())
+
+        # The host's own choice.
+        mine = tk.Frame(body, bg=PANEL)
+        mine.pack(fill='x', pady=(px(16), 0))
+        self.label(mine, _('Your world', 'Ваш мир'), 'body_bold', bg=PANEL).pack(anchor='w')
+        listed = tk.BooleanVar(value=self.coop.get('list_world') == '1')
+        row = tk.Frame(mine, bg=PANEL)
+        row.pack(fill='x', pady=(px(6), 0))
+        Switch(self, row, listed, bg=PANEL).pack(side='left')
+        self.label(row, _('List my world while I host', 'Показывать мой мир, пока я хост'), bg=PANEL).pack(
+            side='left', padx=(px(12), 0))
+        self.label(mine, _('Listing shows your world\'s name and your internet address to everyone who opens this '
+                           'list, and the game\'s traffic is not encrypted. Off by default.',
+                           'В списке ваше имя мира и ваш интернет-адрес видны всем, кто откроет этот список, а '
+                           'трафик игры не шифруется. По умолчанию выключено.'),
+                   'small', MUTED, PANEL, wraplength=px(620), justify='left').pack(anchor='w', pady=(px(4), 0))
+        fields = tk.Frame(mine, bg=PANEL)
+        fields.pack(fill='x', pady=(px(8), 0))
+        self.label(fields, _('World name', 'Имя мира'), 'small', MUTED, PANEL).grid(row=0, column=0, sticky='w')
+        name = tk.StringVar(value=self.coop.get('world_name') or bbport_worlds.default_name())
+        ttk.Entry(fields, textvariable=name, width=20).grid(row=0, column=1, sticky='w', padx=(px(10), px(24)))
+        self.label(fields, _('Worlds list address', 'Адрес списка миров'), 'small', MUTED, PANEL).grid(
+            row=0, column=2, sticky='w')
+        address = tk.StringVar(value=self.coop.get('directory', ''))
+        ttk.Entry(fields, textvariable=address, width=34).grid(row=0, column=3, sticky='we', padx=(px(10), 0))
+        fields.columnconfigure(3, weight=1)
+        status = self.label(mine, '', 'small', MUTED, PANEL, wraplength=px(620), justify='left')
+        status.pack(anchor='w', pady=(px(8), 0))
+
+        def own_line():
+            if alive['on']:
+                text, color = self.coop_listing_said()
+                status.configure(text=text, fg=color)
+                win.after(1500, own_line)
+
+        def changed(*_args):
+            typed = name.get().strip()
+            if typed and not bbport_worlds.NAME.fullmatch(typed):
+                status.configure(text=_('A world name is 3 to 16 letters, digits, _ or -.',
+                                        'Имя мира: от 3 до 16 букв, цифр, _ или -.'), fg=BAD)
+                return
+            before = bbport_worlds.directory_url(self.coop)
+            self.coop.update(list_world='1' if listed.get() else '0', world_name=typed,
+                             directory=address.get().strip())
+            try:
+                bbport_coop.save_settings(PORT_DIR, self.coop)
+            except OSError:
+                pass
+            if self.coop['list_world'] == '1':
+                threading.Thread(target=self.coop_list_world, daemon=True).start()
+            if bbport_worlds.directory_url(self.coop) != before:
+                load()
+
+        listed.trace_add('write', changed)
+        name.trace_add('write', lambda *_a: win.after_cancel(changed.job) if getattr(changed, 'job', None) else None)
+        name.trace_add('write', lambda *_a: setattr(changed, 'job', win.after(600, changed)))
+        address.trace_add('write', lambda *_a: win.after_cancel(changed.job) if getattr(changed, 'job', None) else None)
+        address.trace_add('write', lambda *_a: setattr(changed, 'job', win.after(600, changed)))
+
+        def close():
+            alive['on'] = False
+            win.destroy()
+
+        foot = tk.Frame(body, bg=PANEL)
+        foot.pack(fill='x', pady=(px(18), 0))
+        join = self.button(foot, _('Join', 'Войти'), go, 'primary', bg=PANEL)
+        join.pack(side='right')
+        self.button(foot, _('Close', 'Закрыть'), close, bg=PANEL).pack(side='right', padx=(0, px(8)))
+        refresh = self.button(foot, _('Refresh', 'Обновить'), load, bg=PANEL)
+        refresh.pack(side='left')
+        win.protocol('WM_DELETE_WINDOW', close)
+        win.bind('<Escape>', lambda _e: close())
+        picked()
+        own_line()
+        load()
 
     def coop_use_own_vpn(self):
         if self.coop_own_vpn:
@@ -5221,6 +5472,8 @@ class Launcher:
             said = [_(line) for line in said]
             if running and bbport_coop.wants_router(host_ip):
                 said.append(self.coop_open_router())
+            self.coop_list_world()
+            self.ui_calls.put(self.coop_code_follows)
             if said:
                 self.coop_say(' '.join(said), MUTED)
         threading.Thread(target=work, daemon=True).start()
@@ -5244,6 +5497,8 @@ class Launcher:
             self.ui_calls.put(lambda: self.coop_server_line.configure(text=text, fg=color))
         if state != 'stopped' and bbport_coop.wants_router(settings.get('host_ip', '')):
             said.append(self.coop_open_router())
+        self.coop_list_world()
+        self.ui_calls.put(self.coop_code_follows)
         self.coop_say(' '.join(said), MUTED)
 
     def coop_open_router(self):
@@ -7857,6 +8112,14 @@ def play_coop_without_window(app):
             if hosted and bbport_coop.servers_running() and bbport_coop.wants_router(coop.get('host_ip', '')):
                 bbport_upnp.open_ports()
         except Exception:  # noqa: BLE001 - the game still starts; its team screen says what is missing
+            pass
+        # 1.5.0.5.3: the world goes on the list here too, for as long as the server runs.
+        try:
+            if bbport_worlds.wants_listing(coop, bbport_coop.hosts_here(coop)) and bbport_coop.servers_running():
+                bbport_worlds.list_world(coop, bbport_coop.release_version_of(PORT_DIR),
+                                         bbport_coop.servers_running, None,
+                                         lambda changed: bbport_coop.save_settings(PORT_DIR, changed))
+        except Exception:  # noqa: BLE001
             pass
         settings, root, _note = bbport_coop.launch_settings(PORT_DIR, bbport_coop.played_settings(coop),
                                                             say=lambda _text: None, on_prepared=prepared)
