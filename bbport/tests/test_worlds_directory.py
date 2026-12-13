@@ -145,6 +145,48 @@ class OverHttp(unittest.TestCase):
             urllib.request.urlopen(request, timeout=5)
 
 
+class OnlyIPv4(unittest.TestCase):
+    """The directory lists the address a call came from, and the game speaks IPv4 only."""
+
+    def test_the_default_calls_leave_from_an_ipv4_address(self):
+        seen = []
+
+        class Handler(directory.handler(directory.Directory())):
+            def do_GET(self):
+                seen.append(self.client_address[0])
+                super().do_GET()
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            self.assertEqual(worlds.worlds(f'http://localhost:{server.server_address[1]}'), [])
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(seen, ['127.0.0.1'])
+
+    def test_an_ipv6_only_directory_is_not_reached(self):
+        import socket
+
+        class V6Server(ThreadingHTTPServer):
+            address_family = socket.AF_INET6
+
+        try:
+            server = V6Server(('::1', 0), directory.handler(directory.Directory()))
+        except OSError:
+            self.skipTest('no IPv6 loopback here')
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            url = f'http://[::1]:{server.server_address[1]}'
+            with urllib.request.urlopen(url + '/worlds', timeout=5) as answer:   # it is there over IPv6
+                self.assertEqual(answer.status, 200)
+            with self.assertRaises(OSError):
+                worlds.open_v4(urllib.request.Request(url + '/worlds'), timeout=5)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
 class Launcher(unittest.TestCase):
     def test_the_launcher_imports_what_it_calls(self):
         # 1.5.0.5.3's first package called bbport_worlds without importing it: py_compile does not see that.

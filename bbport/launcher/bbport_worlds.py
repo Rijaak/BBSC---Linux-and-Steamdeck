@@ -15,6 +15,7 @@ who reads the list: it is the host's choice, off by default ('list_world' in coo
 The community's directory is built in (DEFAULT_DIRECTORY); coop.json 'directory' names another,
 'none' turns the list off.
 """
+import http.client
 import json
 import re
 import secrets
@@ -52,12 +53,56 @@ def new_identity():
     return secrets.token_hex(8), secrets.token_hex(16)
 
 
+# The directory is always asked over IPv4. The game and its server speak IPv4 only, and the directory
+# lists the address an announcement came from: a PC that reached it over IPv6 (most home connections
+# prefer it) was refused, "only a public internet address can be listed" (found on the first real
+# deployment, 2026-12-13). Binding the connection to 0.0.0.0 leaves only the IPv4 route.
+class _V4Connection(http.client.HTTPConnection):
+    def __init__(self, *args, **options):
+        options['source_address'] = ('0.0.0.0', 0)
+        super().__init__(*args, **options)
+
+
+class _V4SecureConnection(http.client.HTTPSConnection):
+    def __init__(self, *args, **options):
+        options['source_address'] = ('0.0.0.0', 0)
+        super().__init__(*args, **options)
+
+
+class _V4Handler(urllib.request.HTTPHandler):
+    def http_open(self, request):
+        return self.do_open(_V4Connection, request)
+
+
+class _V4SecureHandler(urllib.request.HTTPSHandler):
+    def https_open(self, request):
+        return self.do_open(_V4SecureConnection, request, context=self._context)
+
+
+_v4_opener = None
+
+
+def open_v4(request, timeout=TIMEOUT):
+    """urlopen over IPv4 only, with the launcher's own certificate checking (Windows' store through
+    truststore where the launcher has it)."""
+    global _v4_opener
+    if _v4_opener is None:
+        context = None
+        try:
+            import bbport_auth
+            context = bbport_auth.truststore_context()
+        except Exception:  # noqa: BLE001 - a source run without it: Python's own certificates
+            context = None
+        _v4_opener = urllib.request.build_opener(_V4Handler(), _V4SecureHandler(context=context))
+    return _v4_opener.open(request, timeout=timeout)
+
+
 def _call(url, payload=None, opener=None):
     data = None if payload is None else json.dumps(payload).encode('utf-8')
     request = urllib.request.Request(url, data=data, method='GET' if data is None else 'POST',
                                      headers={'Content-Type': 'application/json',
                                               'User-Agent': 'YharnamTogether-launcher'})
-    with (opener or urllib.request.urlopen)(request, timeout=TIMEOUT) as response:
+    with (opener or open_v4)(request, timeout=TIMEOUT) as response:
         body = response.read(256 * 1024)
     answer = json.loads(body.decode('utf-8'))
     if not isinstance(answer, dict):
