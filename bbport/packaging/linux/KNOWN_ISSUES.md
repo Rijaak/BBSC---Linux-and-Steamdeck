@@ -44,8 +44,8 @@ On top of 1.5.0.5.2 (launcher only: the game and the server are the same program
 - **List my world while I host**, off by default: it shows the world's name and the host's internet
   address to everyone who opens the list. The address is the one the directory saw the announcement
   come from; a launcher cannot list somebody else's.
-- **No directory is built in yet.** Until one is deployed and its address is put in the worlds
-  window (coop.json `directory`), the list is empty and nothing is announced.
+- **The community's directory is built in** (a Cloudflare Worker on the free plan, under the
+  community account). coop.json `directory` names another one; `none` turns the list off.
 - **Host codes.** With a VPN the code is the VPN address' (as before). Without one, the code is the
   internet address' once the router opened the ports or the directory told the launcher its
   address; otherwise the launcher now says the code works on the home network only. 1.5.0.5.2 called

@@ -12,7 +12,8 @@ connection that announced, so nobody can list somebody else's address, and a hos
 internet address from the answer. Listing therefore shows the host's internet address to everyone
 who reads the list: it is the host's choice, off by default ('list_world' in coop.json).
 
-No directory is built in yet: coop.json 'directory' holds its address (https://...), '' = no list.
+The community's directory is built in (DEFAULT_DIRECTORY); coop.json 'directory' names another,
+'none' turns the list off.
 """
 import json
 import re
@@ -31,11 +32,17 @@ WORLD_ID = re.compile(r'[0-9a-f]{16,32}')
 RELEASE = re.compile(r'[0-9A-Za-z.+-]{1,24}')
 ADDRESS = re.compile(r'\d{1,3}(?:\.\d{1,3}){3}')
 MAX_LIST = 200
+# The community's directory (a Cloudflare Worker of tools/worlds-worker, deployed 2026-12-13 under the
+# community account). coop.json 'directory' names another one; 'none' turns the list off.
+DEFAULT_DIRECTORY = 'https://yt-worlds.yharnam-together.workers.dev'
 
 
 def directory_url(settings):
-    """The directory's address from the co-op settings, '' when there is none or it is not http(s)."""
-    url = (settings.get('directory') or '').strip().rstrip('/')
+    """The directory's address: the co-op settings' own, else the community's (DEFAULT_DIRECTORY); ''
+    when the settings say 'none' or name something that is not an http(s) address."""
+    url = (settings.get('directory') or '').strip().rstrip('/') or DEFAULT_DIRECTORY
+    if url.lower() == 'none':
+        return ''
     return url if re.fullmatch(r'https?://[A-Za-z0-9.-]+(?::\d{1,5})?(?:/[A-Za-z0-9._~/-]*)?', url) else ''
 
 

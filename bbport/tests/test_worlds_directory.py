@@ -160,8 +160,11 @@ class Launcher(unittest.TestCase):
     def test_directory_url(self):
         for good in ('https://worlds.example.com', 'https://x.workers.dev/', 'http://127.0.0.1:8787'):
             self.assertEqual(worlds.directory_url({'directory': good}), good.rstrip('/'))
-        for bad in ('', 'ftp://x', 'https://x/?a=b', 'javascript:alert(1)', 'https://user:pw@x', None):
+        for bad in ('none', 'NONE', 'ftp://x', 'https://x/?a=b', 'javascript:alert(1)', 'https://user:pw@x'):
             self.assertEqual(worlds.directory_url({'directory': bad}), '', bad)
+        for unset in ('', None, '  '):
+            self.assertEqual(worlds.directory_url({'directory': unset}), worlds.DEFAULT_DIRECTORY)
+        self.assertEqual(worlds.directory_url({}), 'https://yt-worlds.yharnam-together.workers.dev')
 
     def test_clean_drops_what_is_not_a_world(self):
         good = {'id': ID_A, 'name': 'Wraith', 'address': '8.8.4.4', 'release': '1.5.0', 'age': 3}
@@ -183,8 +186,9 @@ class Launcher(unittest.TestCase):
         self.assertTrue(worlds.wants_listing(on, True))
         self.assertFalse(worlds.wants_listing(on, False))
         self.assertFalse(worlds.wants_listing({**on, 'list_world': '0'}, True))
-        self.assertFalse(worlds.wants_listing({**on, 'directory': ''}, True))
-        self.assertFalse(worlds.wants_listing({}, True))
+        self.assertFalse(worlds.wants_listing({**on, 'directory': 'none'}, True))
+        self.assertTrue(worlds.wants_listing({'list_world': '1'}, True))   # the community's directory
+        self.assertFalse(worlds.wants_listing({}, True))                   # listing is off by default
 
     def test_identity(self):
         world_id, token = worlds.new_identity()
