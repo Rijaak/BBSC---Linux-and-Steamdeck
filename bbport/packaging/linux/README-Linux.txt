@@ -115,7 +115,7 @@ WORLDS OPEN NOW (new in 1.5.0.5.3)
   To show yours: the same window > "List my world while I host" (off by default). It shows your
   world's name and your internet address to everyone who opens the list.
   A listed world can be joined by people outside your network only if your router opened the ports.
-  The list needs a directory's address ("Worlds list address"); none is built in yet.
+  The list is kept by the community's directory; "Worlds list address" can name another one.
 
 WHERE THINGS ARE
   Saves, settings and logs: user/ in this folder. The game's log: user/log/.

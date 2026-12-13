@@ -5017,7 +5017,7 @@ class Launcher:
         ttk.Entry(fields, textvariable=name, width=20).grid(row=0, column=1, sticky='w', padx=(px(10), px(24)))
         self.label(fields, _('Worlds list address', 'Адрес списка миров'), 'small', MUTED, PANEL).grid(
             row=0, column=2, sticky='w')
-        address = tk.StringVar(value=self.coop.get('directory', ''))
+        address = tk.StringVar(value=self.coop.get('directory', '') or bbport_worlds.DEFAULT_DIRECTORY)
         ttk.Entry(fields, textvariable=address, width=34).grid(row=0, column=3, sticky='we', padx=(px(10), 0))
         fields.columnconfigure(3, weight=1)
         status = self.label(mine, '', 'small', MUTED, PANEL, wraplength=px(620), justify='left')
@@ -5036,8 +5036,9 @@ class Launcher:
                                         'Имя мира: от 3 до 16 букв, цифр, _ или -.'), fg=BAD)
                 return
             before = bbport_worlds.directory_url(self.coop)
+            typed_address = address.get().strip()
             self.coop.update(list_world='1' if listed.get() else '0', world_name=typed,
-                             directory=address.get().strip())
+                             directory='' if typed_address.rstrip('/') == bbport_worlds.DEFAULT_DIRECTORY else typed_address)
             try:
                 bbport_coop.save_settings(PORT_DIR, self.coop)
             except OSError:
