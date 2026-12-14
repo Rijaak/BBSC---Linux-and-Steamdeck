@@ -141,9 +141,12 @@ class Keeper:
         self.said(f'board: {status}')
 
     def players(self):
-        """How many hunters this PC's world holds: the server's own count, else what the game said."""
+        """How many hunters this PC's world holds: the server's own count, else what the game said, else
+        what the server's log shows."""
         found = self.worlds.server_players()
-        return self.game_players if found is None else found
+        if found is None:
+            found = self.game_players
+        return self.worlds.log_players(self.install) if found is None else found
 
     # -- choosing --
     def end_guest(self):
@@ -327,13 +330,15 @@ class Keeper:
 _now = {'keeper': None}
 
 
-def players():
-    """The hunters in this PC's world for its listing: the server's own count, else the game's."""
+def players(install=None):
+    """The hunters in this PC's world for its listing: the server's own count, else the game's, else
+    (a host who is not in the game, on an official server) what the server's log shows."""
     keeper = _now['keeper']
     if keeper is not None:
         return keeper.players()
     import bbport_worlds
-    return bbport_worlds.server_players()
+    found = bbport_worlds.server_players()
+    return bbport_worlds.log_players(install) if found is None and install else found
 
 
 def server(started_with):

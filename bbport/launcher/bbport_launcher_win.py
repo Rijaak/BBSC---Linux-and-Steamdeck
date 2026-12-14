@@ -4913,7 +4913,8 @@ class Launcher:
         self.coop_announcer, self.coop_tunnel = bbport_tunnel.host_listing(
             settings, bbport_worlds, bbport_coop.release_version_of(PORT_DIR),
             lambda: self.coop.get('list_world') == '1' and bbport_coop.servers_running(), said,
-            lambda changed: bbport_coop.save_settings(PORT_DIR, changed), print, bbport_board.players)
+            lambda changed: bbport_coop.save_settings(PORT_DIR, changed), print,
+            lambda: bbport_board.players(PORT_DIR))
 
     def coop_listing_said(self):
         """The worlds window's line on this PC's own entry."""

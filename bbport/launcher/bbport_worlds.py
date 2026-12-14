@@ -16,6 +16,7 @@ The community's directory is built in (DEFAULT_DIRECTORY); coop.json 'directory'
 'none' turns the list off.
 """
 import base64
+from pathlib import Path
 import http.client
 import json
 import os
@@ -161,6 +162,39 @@ def server_players(port=31315, timeout=1.5):
     except (OSError, ValueError, AttributeError, http.client.HTTPException):
         return None
     return found if valid_players(found) else None
+
+
+LOG_LINE = re.compile(r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\.\d+\s+INFO\s+server link: (\S+) \(\S+\) in \d+ frames')
+LOG_FRESH_S = 25.0      # the server writes a line a linked game every 10 s
+
+
+def log_players(install, now=None):
+    """How many games the co-op server of this install holds, from its own log: it writes a line for
+    every linked game every ten seconds (`server link: <player> (<address>) in N frames/...`). This is
+    how an official server (a Windows host's: it has no count in /status) is counted without its host
+    being in the game (found in a server's log, 2026-12-14). None when there is no log to read."""
+    path = Path(install) / 'user' / 'log' / 'shadnet.txt'
+    try:
+        with open(path, 'rb') as log:
+            log.seek(0, os.SEEK_END)
+            size = log.tell()
+            log.seek(max(0, size - 32768))
+            lines = log.read().decode('utf-8', 'replace').splitlines()
+    except OSError:
+        return None
+    now = time.time() if now is None else now
+    seen = set()
+    for line in lines:
+        found = LOG_LINE.match(line)
+        if not found:
+            continue
+        try:
+            at = time.mktime(time.strptime(found.group(1), '%Y-%m-%d %H:%M:%S'))
+        except (ValueError, OverflowError):
+            continue
+        if 0 <= now - at <= LOG_FRESH_S:
+            seen.add(found.group(2))
+    return min(len(seen), 99)
 
 
 def valid_port(value):

@@ -4446,7 +4446,15 @@ void DrawHosts(ImDrawList* draw, ImVec2 win, ImVec2 size) {
     bool refresh = ImGui::IsKeyPressed(ImGuiKey_R, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false);
     bool list = ImGui::IsKeyPressed(ImGuiKey_L, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false);
     if (!state.busy && !hosts.joining.empty()) {
-        hosts.joining.clear(); // answered: the row says Chosen, or the line under the title why not
+        // Answered. Joined (the world asked for is the one the game is with now): back to the team
+        // screen, which is that world's from here on (Wraith 2026-12-14: "it just marks it chosen").
+        // Not joined: the line under the title says why, and the page stays.
+        const bool joined = hosts.joining == "own" ? state.hosting : state.kind == "world" && state.id == hosts.joining;
+        hosts.joining.clear();
+        if (joined && state.status.empty()) {
+            hosts.open = false;
+            return;
+        }
     }
 
     ImGui::PushFont(MenuArt::Font(), 40.0f);
@@ -4531,6 +4539,9 @@ void DrawHosts(ImDrawList* draw, ImVec2 win, ImVec2 size) {
         };
         if (!w) {
             if (state.hosting) {
+                if (const int here = Board::Players(); here >= 0) {
+                    add(std::string(T("Hunters: ", "Охотники: ")) + std::to_string(here));
+                }
                 add(state.listed ? T("Listed: others see it here", "В списке: его видят другие")
                                  : T("Not listed: only those you give your address or code find it",
                                      "Не в списке: найдут только те, кому вы дали адрес или код"));
@@ -4943,6 +4954,30 @@ void Screen() {
         return;
     }
 
+    // Community build 1.5.0.5.4: the worlds open now, a button in the top left corner (it stood left
+    // of Friends and crowded the Hunters online heading, Wraith's Deck 2026-12-14), with the world
+    // this game is with beside it. While the launcher keeps the board, and not over a hunt: a world
+    // is changed from the title's screen.
+    if (Board::state.present) {
+        const ImVec2 wat(win.x + S(28.0f), win.y + S(24.0f)), wsize(S(150.0f), S(40.0f));
+        const bool may = !lobby.playing && asking == Ask::None;
+        // The View / touchpad button opens it too: the corner is a long way from the lists by D-pad.
+        if (Button(draw, "worlds", T("Worlds", "Миры"), wat, wsize, may) ||
+            (may && !typing && ImGui::IsKeyPressed(ImGuiKey_GamepadBack, false))) {
+            OpenHosts();
+        }
+        const Board::State& now = Board::state;
+        const std::string where = now.busy ? now.status
+                                  : now.kind == "own" ? std::string(now.listed ? T("Your own world, listed", "Ваш мир, в списке")
+                                                                               : T("Your own world", "Ваш мир"))
+                                  : now.kind.empty() ? std::string(T("No world chosen", "Мир не выбран"))
+                                                     : std::string(T("World: ", "Мир: ")) + now.name;
+        ImGui::PushFont(MenuArt::Font(), 19.0f);
+        const std::string fit = Fit(where.c_str(), S(420.0f));
+        draw->AddText(ImVec2(wat.x + wsize.x + S(14.0f), wat.y + (wsize.y - ImGui::GetFontSize()) * 0.5f), Gold(0.9f),
+                      fit.c_str());
+        ImGui::PopFont();
+    }
     // Kaniel 2026-10-29: the team settings behind a button in the top right corner (Triangle too).
     {
         const float side = S(58.0f);
@@ -5086,16 +5121,6 @@ void Screen() {
                    ImVec2(left_x + list_w - ask_size.x - S(12.0f) - fsize.x, ask_y), fsize,
                    lobby.signed_in != 0 && asking == Ask::None, lobby.request_count > 0)) {
             OpenFriends();
-        }
-        // Community build 1.5.0.5.4: the worlds open now, left of Friends (while the launcher keeps
-        // the board, and not over a hunt: a world is changed from the title's screen).
-        if (Board::state.present) {
-            const ImVec2 wsize(S(170.0f), ask_size.y);
-            if (Button(draw, "worlds", T("Worlds", "Миры"),
-                       ImVec2(left_x + list_w - ask_size.x - S(12.0f) - fsize.x - S(12.0f) - wsize.x, ask_y), wsize,
-                       !lobby.playing && asking == Ask::None)) {
-                OpenHosts();
-            }
         }
     }
     // As many rows as fit above the world row and the buttons (5 on the old 900 px panel).
