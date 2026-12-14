@@ -516,3 +516,89 @@ class Endpoint:
             self.sock.close()
         except OSError:
             pass
+
+
+# --- a host's and a guest's whole session (the directory's part is bbport_worlds) --------------------
+class Host:
+    """A hosting PC's tunnel while its world is listed: the socket, its outside port (asked again every
+    REFRESH_S seconds, which also keeps the router's opening), and a punch towards every guest that
+    knocks. `said(text)` hears what happens."""
+
+    def __init__(self, said=None, servers=STUN_SERVERS, server='127.0.0.1'):
+        self.said = said or (lambda text: None)
+        self.servers = servers
+        self.endpoint = Endpoint('host', server=server, said=self.said)
+        self.public = None          # (address, port) as the internet sees the socket
+        self.kind = 'unknown'
+        self.changed = None         # called when the outside port changes (the announcement must follow)
+        self._stop = threading.Event()
+        self.look()
+        threading.Thread(target=self._refresh, daemon=True).start()
+
+    def look(self):
+        answers = self.endpoint.public_address(self.servers)
+        kind = nat_kind(answers)
+        found = next((answer for answer in answers if answer), None)
+        if found and (found != self.public or kind != self.kind):
+            self.public, self.kind = found, kind
+            self.said(f'tunnel: this PC looks like port {found[1]} from the internet ({kind})')
+            if self.changed:
+                self.changed()
+        return self.public
+
+    def port(self):
+        """What the announcement says: the outside port, 0 while unknown or when a punch cannot work."""
+        return self.public[1] if self.public and self.kind != 'strict' else 0
+
+    def knocked(self, knock):
+        """A guest's knock from the directory's line: punch towards it."""
+        self.said(f"tunnel: a guest knocks from {knock['address']}")
+        self.endpoint.expect(bytes.fromhex(knock['key']), [(knock['address'], knock['port'])])
+
+    def guests(self):
+        return sum(1 for peer in self.endpoint.peers.values() if peer.joined.is_set() and peer.alive)
+
+    def _refresh(self):
+        while not self._stop.wait(REFRESH_S):
+            self.look()
+
+    def close(self):
+        self._stop.set()
+        self.endpoint.close()
+
+
+JOIN_FAILED = {
+    'unknown': 'This PC could not learn its internet address (no STUN server answered).',
+    'strict': "This PC's router gives every destination another port (a strict NAT, as many phone hotspots "
+              'have): a tunnel cannot be opened from here. A VPN works.',
+    'no_path': "The host and this PC could not reach each other through their routers. A VPN works.",
+}
+
+
+def join(knock, said=None, servers=STUN_SERVERS, address='127.0.0.1', ports=(LINK_PORT, TCP_PORTS)):
+    """A guest's tunnel to a listed host. `knock(port, key)` asks the directory (bbport_worlds.knock with
+    the world filled in) and returns its answer. Returns (endpoint, peer, '') once the game's three ports
+    are served on this PC, or (None, None, why)."""
+    said = said or (lambda text: None)
+    endpoint = Endpoint('guest', said=said, ports=ports, asks=TCP_PORTS)
+    try:
+        answers = endpoint.public_address(servers)
+        kind = nat_kind(answers)
+        found = next((answer for answer in answers if answer), None)
+        if not found:
+            raise ValueError(JOIN_FAILED['unknown'])
+        if kind == 'strict':
+            raise ValueError(JOIN_FAILED['strict'])
+        token = new_token()
+        answer = knock(found[1], token.hex())
+        if not answer.get('ok'):
+            raise ValueError(str(answer.get('error') or 'the directory refused the knock')[:200])
+        said(f"tunnel: knocked; punching towards {answer['address']}")
+        peer = endpoint.connect(token, [(answer['address'], answer['port'])])
+        if peer is None:
+            raise ValueError(JOIN_FAILED['no_path'])
+        endpoint.serve(peer, address)
+        return endpoint, peer, ''
+    except (OSError, ValueError) as error:
+        endpoint.close()
+        return None, None, str(error)

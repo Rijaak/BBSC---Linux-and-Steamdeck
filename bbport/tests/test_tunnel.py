@@ -244,5 +244,91 @@ class TunnelTests(unittest.TestCase):
         self.assertEqual(rig.host.peers, {})
 
 
+class StunStandIn:
+    """A STUN server on loopback that says what it sees."""
+
+    def __init__(self, lie=0):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(('127.0.0.1', 0))
+        self.address = ('127.0.0.1', self.sock.getsockname()[1])
+        self.lie = lie
+        threading.Thread(target=self.loop, daemon=True).start()
+
+    def loop(self):
+        while True:
+            try:
+                data, sender = self.sock.recvfrom(2048)
+            except OSError:
+                return
+            port = (sender[1] + self.lie) ^ (t.STUN_COOKIE >> 16)
+            raw = bytes(a ^ b for a, b in zip(socket.inet_aton(sender[0]), struct.pack('!I', t.STUN_COOKIE)))
+            value = struct.pack('!BBH4s', 0, 1, port, raw)
+            body = struct.pack('!HH', 0x0020, len(value)) + value
+            self.sock.sendto(struct.pack('!HHI', 0x0101, len(body), t.STUN_COOKIE) + data[8:20] + body, sender)
+
+
+class SessionTests(unittest.TestCase):
+    """Host and join as the launcher runs them: STUN stand-ins, and a 'directory' that hands the knock
+    straight to the host."""
+
+    def setUp(self):
+        self.stun = [StunStandIn(), StunStandIn()]
+        for stun in self.stun:
+            self.addCleanup(stun.sock.close)
+        self.servers = [stun.address for stun in self.stun]
+        self.rig = Rig(self)
+        self.said = []
+        self.host = t.Host(self.said.append, self.servers)
+        self.host.endpoint.link_port, self.host.endpoint.tcp_ports = self.rig.ports
+        self.addCleanup(self.host.close)
+
+    def knock(self, port, key):
+        self.host.knocked({'address': '127.0.0.1', 'port': port, 'key': key})
+        return {'ok': True, 'address': '127.0.0.1', 'port': self.host.port()}
+
+    def test_the_host_learns_its_port_and_a_guest_joins_through_a_knock(self):
+        self.assertEqual(self.host.kind, 'open')
+        self.assertEqual(self.host.port(), self.host.endpoint.port)
+        ports = (free_port(socket.SOCK_DGRAM), (free_port(), free_port()))
+        endpoint, peer, why = t.join(self.knock, self.said.append, self.servers, ports=ports)
+        self.assertEqual(why, '')
+        self.addCleanup(endpoint.close)
+        endpoint.asks = self.rig.ports[1]
+        self.assertEqual(self.host.guests(), 1)
+        game = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        game.settimeout(3)
+        self.addCleanup(game.close)
+        game.sendto(b'hello', ('127.0.0.1', ports[0]))
+        self.assertEqual(game.recvfrom(100)[0], b'echo:hello')
+
+    def test_a_strict_router_is_told_before_anyone_waits(self):
+        self.stun[1].lie = 7
+        endpoint, _peer, why = t.join(self.knock, servers=self.servers,
+                                      ports=(free_port(socket.SOCK_DGRAM), (free_port(), free_port())))
+        self.assertIsNone(endpoint)
+        self.assertEqual(why, t.JOIN_FAILED['strict'])
+        strict = t.Host(servers=self.servers)
+        self.addCleanup(strict.close)
+        self.assertEqual((strict.kind, strict.port()), ('strict', 0))
+
+    def test_a_refused_knock_and_a_host_that_never_answers(self):
+        ports = (free_port(socket.SOCK_DGRAM), (free_port(), free_port()))
+        _e, _p, why = t.join(lambda port, key: {'ok': False, 'error': 'this host has no tunnel'}, servers=self.servers, ports=ports)
+        self.assertEqual(why, 'this host has no tunnel')
+        dead = free_port(socket.SOCK_DGRAM)
+        old, t.PUNCH_FOR_S = t.PUNCH_FOR_S, 0.6
+        self.addCleanup(setattr, t, 'PUNCH_FOR_S', old)
+        connect = t.Endpoint.connect
+        t.Endpoint.connect = lambda self, token, candidates, wait=0.6: connect(self, token, candidates, wait)
+        self.addCleanup(setattr, t.Endpoint, 'connect', connect)
+        _e, _p, why = t.join(lambda port, key: {'ok': True, 'address': '127.0.0.1', 'port': dead}, servers=self.servers, ports=ports)
+        self.assertEqual(why, t.JOIN_FAILED['no_path'])
+
+    def test_no_stun_answer(self):
+        _e, _p, why = t.join(self.knock, servers=[('127.0.0.1', free_port(socket.SOCK_DGRAM))],
+                             ports=(free_port(socket.SOCK_DGRAM), (free_port(), free_port())))
+        self.assertEqual(why, t.JOIN_FAILED['unknown'])
+
+
 if __name__ == '__main__':
     unittest.main()
