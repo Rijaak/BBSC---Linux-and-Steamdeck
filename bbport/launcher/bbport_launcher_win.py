@@ -5747,7 +5747,7 @@ class Launcher:
         # Link version 4: the key the game trusted at its first link with this server is kept for it.
         key = bbport_coop.learned_key(line)
         if key:
-            learned = bbport_coop.learn_link_key(self.coop, self.coop_playing[0]['server'], key)
+            learned = bbport_coop.learn_link_key(self.coop, bbport_board.server(self.coop_playing[0]['server']), key)
             if learned is None:
                 return
             self.coop = learned
@@ -5785,7 +5785,8 @@ class Launcher:
         if what == 'retry':
             self.coop_id_tries = tries + 1
             # For this server only: the friends' home hosts keep the player's one id (and its worlds).
-            self.coop['server_ids'] = bbport_coop.with_server_id(self.coop, self.coop_playing[0]['server'])['server_ids']
+            self.coop['server_ids'] = bbport_coop.with_server_id(
+                self.coop, bbport_board.server(self.coop_playing[0]['server']))['server_ids']
             try:
                 bbport_coop.save_settings(PORT_DIR, self.coop)
             except OSError:
@@ -5807,7 +5808,7 @@ class Launcher:
             bbport_board.close()
         if what == 'retry' and playing:
             settings, root = playing
-            account, secret = bbport_coop.player_id_for(self.coop, settings['server'])
+            account, secret = bbport_coop.player_id_for(self.coop, bbport_board.server(settings['server']))
             self.coop_start_game(dict(settings, account=account, password=secret), root, None, '')
         elif what == 'give_up_account':
             pass  # the status line already says why (coop_watch_line)

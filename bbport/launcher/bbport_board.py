@@ -336,6 +336,15 @@ def players():
     return bbport_worlds.server_players()
 
 
+def server(started_with):
+    """The real host of the world the game is with now: what a server key the game learned, or an id a
+    server refused, belongs to. `started_with` (the host PLAY named) while no keeper runs or it has no
+    world: after a switch from the worlds screen the two differ, and a key filed under the first host
+    would have that host refused the next time (found by reading, 2026-12-14)."""
+    keeper = _now['keeper']
+    return keeper.server if keeper is not None and keeper.server else started_with
+
+
 def close():
     """The game closed: the keeper, its switchboard and its files go."""
     keeper, _now['keeper'] = _now['keeper'], None
