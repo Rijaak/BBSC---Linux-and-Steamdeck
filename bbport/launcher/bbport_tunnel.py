@@ -710,3 +710,193 @@ def host_listing(settings, worlds, release, still, said=None, save=None, tunnel_
         host.close()
     threading.Thread(target=watch, daemon=True).start()
     return announcer, host
+
+
+# --- the switchboard (1.5.0.5.4): the game always talks to this PC, the launcher sends it on ---------
+# The in-game worlds screen picks a world while the game runs. The game cannot be given another
+# server's address then, so it is given one address for good: this PC's switchboard, three ports of
+# its own (BOARD_PORTS). The switchboard sends the game's traffic on to the world chosen: a server
+# at an address (this PC's own, a VPN's, a host whose router lets us in) or a tunnel's Peer. Choosing
+# another world drops what is open; to the game its server went away and came back, which it already
+# lives through (the link says hello again).
+BOARD_PORTS = (41314, (41315, 41443))     # the link's UDP port, then the WebAPI's and the services' TCP ports
+BOARD_QUIET_S = 0.5
+
+
+class Switchboard:
+    def __init__(self, address='127.0.0.1', ports=BOARD_PORTS, said=None):
+        self.address, (self.link_port, self.tcp_ports) = address, ports
+        self.said = said or (lambda text: None)
+        self.lock = threading.Lock()
+        self.route = None           # ('address', host[, (link port, (tcp ports))]) | ('tunnel', Peer) | None
+        self.generation = 0         # goes up at every choice: what was opened before is over
+        self.game = None            # where the game's link datagrams come from
+        self.relay = None           # route 'address': the UDP socket towards the server
+        self.open = []              # the TCP sockets of this route, both ends
+        self.running = True
+        self.link = roomy(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+        self.link.bind((address, self.link_port))
+        self.listeners = []
+        for index, port in enumerate(self.tcp_ports):
+            listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind((address, port))
+            listener.listen(16)
+            self.listeners.append(listener)
+            threading.Thread(target=self._accept, args=(listener, index), daemon=True).start()
+        threading.Thread(target=self._from_game, daemon=True).start()
+
+    # -- choosing --
+    def choose(self, route):
+        """Sends the game on to `route` from now: ('address', '100.64.1.2'), ('tunnel', peer) or None.
+        What was open towards the route before is closed."""
+        with self.lock:
+            self.generation += 1
+            old_relay, self.relay = self.relay, None
+            old_open, self.open = self.open, []
+            old = self.route
+            self.route = route
+            if route and route[0] == 'tunnel':
+                peer = route[1]
+                peer.link, peer.link_from = self.link, self.game   # the tunnel answers the game through us
+            elif route and route[0] == 'address':
+                self.relay = roomy(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+                self.relay.connect((route[1], self._ports(route)[0]))
+                threading.Thread(target=self._to_game, args=(self.relay, self.generation), daemon=True).start()
+        if old and old[0] == 'tunnel' and (not route or route[1] is not old[1]):
+            old[1].link = None      # ours, not the tunnel's to close
+        for sock in old_open + ([old_relay] if old_relay else []):
+            try:
+                sock.shutdown(socket.SHUT_RDWR)   # wakes a thread waiting on it; close alone does not
+            except OSError:
+                pass
+            try:
+                sock.close()
+            except OSError:
+                pass
+        self.said('switchboard: ' + ('nowhere' if not route else 'a tunnel' if route[0] == 'tunnel' else route[1]))
+
+    @staticmethod
+    def _ports(route):
+        """The server's ports behind a route: the usual ones unless the route names its own (tests)."""
+        return route[2] if len(route) > 2 else (LINK_PORT, TCP_PORTS)
+
+    def chosen(self):
+        route = self.route
+        return '' if not route else 'tunnel' if route[0] == 'tunnel' else route[1]
+
+    # -- the link --
+    def _from_game(self):
+        while self.running:
+            try:
+                ready, _w, _x = select.select([self.link], [], [], BOARD_QUIET_S)
+                if not ready:
+                    continue
+                data, sender = self.link.recvfrom(65535)
+            except (OSError, ValueError):
+                if not self.running:
+                    return
+                continue
+            route, relay = self.route, self.relay
+            self.game = sender
+            if not route:
+                continue
+            if route[0] == 'tunnel':
+                peer = route[1]
+                peer.link_from = sender
+                if peer.alive:
+                    peer.send(peer.head(DGRAM) + data)
+            elif relay is not None:
+                try:
+                    relay.send(data)
+                except OSError:
+                    pass    # the server is not up (yet): the game says hello again
+
+    def _to_game(self, relay, generation):
+        while self.running and generation == self.generation:
+            try:
+                ready, _w, _x = select.select([relay], [], [], BOARD_QUIET_S)
+                if ready and self.game:
+                    self.link.sendto(relay.recv(65535), self.game)
+                elif ready:
+                    relay.recv(65535)
+            except (OSError, ValueError):
+                if generation != self.generation or not self.running:
+                    return
+                time.sleep(0.05)
+
+    # -- the two TCP ports --
+    def _accept(self, listener, index):
+        while self.running:
+            try:
+                ready, _w, _x = select.select([listener], [], [], BOARD_QUIET_S)
+                if not ready:
+                    continue
+                sock, _from = listener.accept()
+            except (OSError, ValueError):
+                return
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            with self.lock:
+                route, generation = self.route, self.generation
+                if route:
+                    self.open.append(sock)
+            if not route:
+                sock.close()
+            elif route[0] == 'tunnel':
+                if route[1].alive:
+                    route[1].open_stream(sock, self._ports(route)[1][index])
+                else:
+                    sock.close()
+            else:
+                threading.Thread(target=self._carry, args=(sock, route[1], self._ports(route)[1][index], generation),
+                                 daemon=True).start()
+
+    def _carry(self, sock, host, port, generation):
+        """One of the game's TCP connections to a server at an address, both ways until either ends."""
+        try:
+            far = socket.create_connection((host, port), timeout=5)
+            far.settimeout(None)
+            far.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            sock.close()
+            return
+        with self.lock:
+            if generation != self.generation:
+                far.close()
+                sock.close()
+                return
+            self.open.append(far)
+
+        def pump(source, sink):
+            try:
+                while True:
+                    data = source.recv(65536)
+                    if not data:
+                        break
+                    sink.sendall(data)
+            except OSError:
+                pass
+            try:
+                sink.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+        back = threading.Thread(target=pump, args=(far, sock), daemon=True)
+        back.start()
+        pump(sock, far)
+        back.join(30)
+        for end in (sock, far):
+            try:
+                end.close()
+            except OSError:
+                pass
+        with self.lock:
+            self.open = [s for s in self.open if s is not sock and s is not far]
+
+    def close(self):
+        self.running = False
+        self.choose(None)
+        for sock in self.listeners + [self.link]:
+            try:
+                sock.close()
+            except OSError:
+                pass

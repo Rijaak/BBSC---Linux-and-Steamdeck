@@ -490,5 +490,109 @@ class LauncherGlueTests(unittest.TestCase):
         self.assertIsNone(made['tunnel'])
 
 
+class SwitchboardTests(unittest.TestCase):
+    """The game talks to one address for good; the switchboard sends it on to the world chosen."""
+
+    def board(self):
+        ports = (free_port(socket.SOCK_DGRAM), (free_port(), free_port()))
+        board = t.Switchboard(ports=ports)
+        self.addCleanup(board.close)
+        game = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        game.settimeout(3)
+        self.addCleanup(game.close)
+        return board, ports, game
+
+    @staticmethod
+    def ask(port, text):
+        with socket.create_connection(('127.0.0.1', port), timeout=10) as game:
+            answer = b''
+            try:
+                game.sendall(text)
+                while True:
+                    chunk = game.recv(4096)
+                    if not chunk:
+                        return answer
+                    answer += chunk
+            except OSError:
+                return answer
+
+    def test_nowhere_chosen_nothing_goes_anywhere(self):
+        board, ports, game = self.board()
+        game.sendto(b'hello', ('127.0.0.1', ports[0]))
+        game.settimeout(0.4)
+        with self.assertRaises(OSError):
+            game.recvfrom(100)
+        self.assertEqual(self.ask(ports[1][1], b'GET /'), b'')
+        self.assertEqual(board.chosen(), '')
+
+    def test_a_server_at_an_address(self):
+        rig = Rig(self)
+        board, ports, game = self.board()
+        board.choose(('address', '127.0.0.1', rig.ports))
+        self.assertEqual(board.chosen(), '127.0.0.1')
+        game.sendto(b'hello', ('127.0.0.1', ports[0]))
+        self.assertEqual(game.recvfrom(100)[0], b'echo:hello')
+        self.assertEqual(self.ask(ports[1][1], b'GET /a'), b'HTTP/1.0 200 OK\r\n\r\nyou said GET /a')
+        data = os.urandom(200_000)
+        with socket.create_connection(('127.0.0.1', ports[1][0]), timeout=10) as echo:
+            threading.Thread(target=echo.sendall, args=(data,), daemon=True).start()
+            got = b''
+            while len(got) < len(data):
+                got += echo.recv(65536)
+        self.assertEqual(got, data)
+
+    def test_a_tunnel_and_then_another_world(self):
+        """Through a tunnel to one host, then to a server at an address: the same game socket, the same
+        ports; the connection open to the first world ends when the second is chosen."""
+        first, second = Rig(self), Rig(self)
+        board, ports, game = self.board()
+        guest = t.Endpoint('guest', bind=('127.0.0.1', 0))
+        first.ends.append(guest)
+        token = t.new_token()
+        first.host.expect(token, [('127.0.0.1', guest.port)])
+        peer = guest.connect(token, [('127.0.0.1', first.host.port)], wait=5)
+        self.assertIsNotNone(peer)
+        board.choose(('tunnel', peer, first.ports))
+        self.assertEqual(board.chosen(), 'tunnel')
+        game.sendto(b'one', ('127.0.0.1', ports[0]))
+        self.assertEqual(game.recvfrom(100)[0], b'echo:one')
+        self.assertEqual(self.ask(ports[1][1], b'GET /t'), b'HTTP/1.0 200 OK\r\n\r\nyou said GET /t')
+        held = socket.create_connection(('127.0.0.1', ports[1][0]), timeout=5)
+        self.addCleanup(held.close)
+        held.sendall(b'ping')
+        self.assertEqual(held.recv(10), b'ping')
+        board.choose(('address', '127.0.0.1', second.ports))
+        held.settimeout(5)
+        try:
+            self.assertEqual(held.recv(10), b'', 'the connection to the first world ended')
+        except ConnectionError:
+            pass
+        game.sendto(b'two', ('127.0.0.1', ports[0]))
+        self.assertEqual(game.recvfrom(100)[0], b'echo:two')
+        self.assertEqual(len(second.link_senders), 1)
+        self.assertEqual(self.ask(ports[1][1], b'GET /s'), b'HTTP/1.0 200 OK\r\n\r\nyou said GET /s')
+        self.assertTrue(peer.alive, "the tunnel itself is not the switchboard's to end")
+        self.assertIsNone(peer.link)
+        # and back through the tunnel
+        board.choose(('tunnel', peer, first.ports))
+        game.sendto(b'three', ('127.0.0.1', ports[0]))
+        self.assertEqual(game.recvfrom(100)[0], b'echo:three')
+
+    def test_a_server_that_is_not_up_yet_answers_once_it_is(self):
+        board, ports, game = self.board()
+        late = free_port(socket.SOCK_DGRAM)
+        board.choose(('address', '127.0.0.1', (late, (free_port(), free_port()))))
+        game.sendto(b'early', ('127.0.0.1', ports[0]))
+        time.sleep(0.3)
+        server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        server.bind(('127.0.0.1', late))
+        server.settimeout(3)
+        self.addCleanup(server.close)
+        game.sendto(b'again', ('127.0.0.1', ports[0]))
+        data, sender = server.recvfrom(100)
+        self.assertEqual(data, b'again')
+        server.sendto(b'welcome', sender)
+        self.assertEqual(game.recvfrom(100)[0], b'welcome')
+
 if __name__ == '__main__':
     unittest.main()
