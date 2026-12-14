@@ -71,7 +71,7 @@ def join():
         return 1
     world = found[0]
     say(f"found {NAME}, announced {world['age']} s ago")
-    endpoint, peer, why = tunnel.join(lambda port, key: worlds.knock(URL, world['id'], port, key), say,
+    endpoint, peer, why = tunnel.join(lambda port, key, lan=None: worlds.knock(URL, world['id'], port, key, lan=lan), say,
                                       ports=(41314, (41315, 41443)))
     if endpoint is None:
         say(f'RESULT: no tunnel. {why}')

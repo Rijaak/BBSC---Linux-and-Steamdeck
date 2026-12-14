@@ -226,6 +226,7 @@ import bbport_coop  # noqa: E402
 import bbport_auth  # noqa: E402
 import bbport_upnp  # noqa: E402
 import bbport_worlds  # noqa: E402
+import bbport_tunnel  # noqa: E402
 import bbport_support  # noqa: E402
 
 LANG = 'en'
@@ -4867,10 +4868,11 @@ class Launcher:
             self.coop_listing = (state, text)
             self.ui_calls.put(self.coop_code_follows)
 
-        self.coop_announcer = bbport_worlds.list_world(
-            settings, bbport_coop.release_version_of(PORT_DIR),
+        # 1.5.0.5.4: with its tunnel, so guests get in without the router opening ports.
+        self.coop_announcer, self.coop_tunnel = bbport_tunnel.host_listing(
+            settings, bbport_worlds, bbport_coop.release_version_of(PORT_DIR),
             lambda: self.coop.get('list_world') == '1' and bbport_coop.servers_running(), said,
-            lambda changed: bbport_coop.save_settings(PORT_DIR, changed))
+            lambda changed: bbport_coop.save_settings(PORT_DIR, changed), print)
 
     def coop_listing_said(self):
         """The worlds window's line on this PC's own entry."""
@@ -4921,6 +4923,7 @@ class Launcher:
             state = reach.get(world['id'])
             where = (_('checking…', 'проверка…') if state is None else
                      _('can be joined', 'можно войти') if state else
+                     _('can be joined through a tunnel', 'можно войти через туннель') if world.get('tunnel') else
                      _("can't be reached from here", 'отсюда недоступен'))
             other = '' if not world['release'] or not release or world['release'] == release else \
                 '   ·   ' + _('another release ({})', 'другая версия ({})').format(world['release'])
@@ -4939,7 +4942,8 @@ class Launcher:
 
         def picked(*_args):
             chosen = listing.curselection()
-            ok = bool(found and chosen and reach.get(found[chosen[0]]['id']))
+            world = found[chosen[0]] if found and chosen else None
+            ok = bool(world and (reach.get(world['id']) or (reach.get(world['id']) is False and world.get('tunnel'))))
             join.configure(state='normal' if ok else 'disabled')
 
         def probe(world):
@@ -4988,6 +4992,12 @@ class Launcher:
             world = found[listing.curselection()[0]]
             self.coop_vars['server_type'].set('local')
             self.coop_vars['host_ip'].set(world['address'])
+            # 1.5.0.5.4: PLAY goes through the host's tunnel when it does not answer directly.
+            self.coop.update(via_world=world['id'] if world.get('tunnel') else '', via_address=world['address'])
+            try:
+                bbport_coop.save_settings(PORT_DIR, dict(self.coop, server_type='local', host_ip=world['address']))
+            except OSError:
+                pass
             close()
             self.coop_say(_("Press PLAY to join {}'s world.", 'Нажмите ИГРАТЬ, чтобы войти в мир {}.').format(
                 world['name']), MUTED)
@@ -5624,6 +5634,7 @@ class Launcher:
                 self.coop['prepared'] = key
                 bbport_coop.save_settings(PORT_DIR, self.coop)
             # The same steps Bloodborne.exe and a Steam shortcut take (play_coop_without_window).
+            settings = bbport_tunnel.guest_settings(settings, bbport_worlds, print)
             settings, root, note = bbport_coop.launch_settings(
                 PORT_DIR, settings, say=lambda text: self.coop_say(_(text)), on_prepared=prepared)
         except bbport_coop.UnknownServer as error:
@@ -5741,6 +5752,8 @@ class Launcher:
         keeps saying why it was stopped."""
         what, self.coop_new_id = getattr(self, 'coop_new_id', None), None
         playing, self.coop_playing = getattr(self, 'coop_playing', None), None
+        if not (what == 'retry' and playing):
+            bbport_tunnel.close_guest()   # 1.5.0.5.4: the game closed, its tunnel with it (a retry keeps it)
         if what == 'retry' and playing:
             settings, root = playing
             account, secret = bbport_coop.player_id_for(self.coop, settings['server'])
@@ -8117,13 +8130,14 @@ def play_coop_without_window(app):
         # 1.5.0.5.3: the world goes on the list here too, for as long as the server runs.
         try:
             if bbport_worlds.wants_listing(coop, bbport_coop.hosts_here(coop)) and bbport_coop.servers_running():
-                bbport_worlds.list_world(coop, bbport_coop.release_version_of(PORT_DIR),
-                                         bbport_coop.servers_running, None,
-                                         lambda changed: bbport_coop.save_settings(PORT_DIR, changed))
+                bbport_tunnel.host_listing(coop, bbport_worlds, bbport_coop.release_version_of(PORT_DIR),
+                                           bbport_coop.servers_running, None,
+                                           lambda changed: bbport_coop.save_settings(PORT_DIR, changed))
         except Exception:  # noqa: BLE001
             pass
-        settings, root, _note = bbport_coop.launch_settings(PORT_DIR, bbport_coop.played_settings(coop),
-                                                            say=lambda _text: None, on_prepared=prepared)
+        settings, root, _note = bbport_coop.launch_settings(
+            PORT_DIR, bbport_tunnel.guest_settings(bbport_coop.played_settings(coop), bbport_worlds),
+            say=lambda _text: None, on_prepared=prepared)
     except bbport_coop.UnknownServer as error:
         show_error_box(_(bbport_coop.UNKNOWN_SERVER_TEXT).format(error.host))
         return 1
@@ -8135,6 +8149,7 @@ def play_coop_without_window(app):
     settings = dict(settings, unlocked_fps='1' if bbport_coop.unlocked_fps(app.get('fps_mode')) else '')
     env = bbport_coop.game_environment(game_environment(app), settings, PORT_DIR, root)
     code = start_game(run_command(), env, log_path).wait()
+    bbport_tunnel.close_guest()
     if hosted:
         # The server this start made goes once nothing of this install uses it (as the launcher's does).
         try:

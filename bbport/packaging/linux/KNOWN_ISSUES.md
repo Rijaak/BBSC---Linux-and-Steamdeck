@@ -34,6 +34,29 @@ every entry and is still `-rwxr-xr-x`, then start Steam and check the library. T
 `steam_button.configure(state='disabled')` block in `bbport_launcher_win.py` (Saves and shortcuts card) and
 the README note.
 
+## 1.5.0.5.4: the tunnel (a listed world is joined without the router opening ports)
+
+On top of 1.5.0.5.3 (launcher only: the game and the server are the same programs):
+- **The tunnel** (`launcher/bbport_tunnel.py`): a host that lists its world opens one UDP socket,
+  learns its outside port from STUN and lists it; a guest's Join knocks through the directory, both
+  punch towards each other, and the guest's launcher carries the link (UDP 31314) and the two TCP
+  ports (31315, 20443) over that path to the host's server. Host and guest both need 1.5.0.5.4.
+- **The directory** (`tools/worlds-worker/`, version 2) hands a guest's knock down the host's open
+  line (a hibernating WebSocket) and keeps its list in storage. 1.5.0.5.3 launchers work with it.
+- **Linux: the router is asked to open the ports** (UPnP). It never was before: the search could
+  not leave a Linux PC, because the PC's addresses were looked up in a way that gives only the
+  loopback address there.
+
+Tested: the tunnel on one machine with packets lost on the way; the real co-op server's two TCP
+ports through it; the directory in Cloudflare's local runtime; one real punch through a home router
+from a data-centre PC (Windows guest, Linux host, 2026-12-13).
+Not tested: the game itself through the tunnel; a guest behind a home router of its own; two PCs
+behind the same router; a Windows host.
+
+Known limits: a router that gives every destination another outside port cannot be punched (the
+launcher says so). The launcher must stay open while playing. The tunnel's own packets are not
+encrypted beyond what the game already does (the link encrypts itself; the two TCP ports never were).
+
 ## 1.5.0.5.3: worlds open now (a list of hosted worlds), host codes that say how far they reach
 
 On top of 1.5.0.5.2 (launcher only: the game and the server are the same programs):

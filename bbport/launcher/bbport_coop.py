@@ -79,6 +79,9 @@ DEFAULTS = {'game': '', 'update': '', 'role': 'guest', 'host_ip': '', 'account':
             # 1.5.0.5.2: '0' leaves the host's server to Start server; anything else starts it with the game
             # whenever this PC is the host (auto_host).
             'auto_host': '1',
+            # 1.5.0.5.4: 'tunnel' '0' keeps a listed host from opening one; 'via_world' is the listed world a
+            # guest joins through its tunnel when 'host_ip' is still 'via_address' (the worlds window's Join).
+            'tunnel': '1', 'via_world': '', 'via_address': '',
             # 1.5.0.5.3, the worlds list (bbport_worlds): the directory's address ('' = none set up),
             # '1' lists this PC's world while it hosts (off by default: it shows the internet address),
             # the name shown, and this install's entry (made the first time it lists).
@@ -1356,7 +1359,9 @@ def launch_settings(install, settings, say=print, on_prepared=None):
     elif region_url(settings['host_ip']):
         settings = region_settings(settings)
     else:
-        address = resolve_host(settings['host_ip'])
+        # 1.5.0.5.4: through a tunnel the game talks to this PC's end of it ('via_tunnel', bbport_tunnel);
+        # the player's id and the server's key stay the real host's.
+        address = settings.get('via_tunnel') or resolve_host(settings['host_ip'])
         if not address:
             raise UnknownServer(settings['host_ip'])
         # The id for this server: its own when it refused the player's one id (coop_watch_line).

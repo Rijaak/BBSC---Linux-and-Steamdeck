@@ -114,8 +114,22 @@ WORLDS OPEN NOW (new in 1.5.0.5.3)
   them this PC can reach. Join fills in the host's address; then press PLAY.
   To show yours: the same window > "List my world while I host" (off by default). It shows your
   world's name and your internet address to everyone who opens the list.
-  A listed world can be joined by people outside your network only if your router opened the ports.
+  A listed world can be joined by people outside your network only if your router opened the ports,
+  or through its tunnel (below).
   The list is kept by the community's directory; "Worlds list address" can name another one.
+
+THE TUNNEL (new in 1.5.0.5.4)
+  A listed world can be joined without the host's router opening any port. The host's launcher and
+  the guest's each open one connection, learn how it looks from the internet, and send to each
+  other at the same moment, so both routers let the path through. The guest's launcher then carries
+  the game's three ports over it. In "Worlds open now" such a world says "can be joined through a
+  tunnel"; Join, then PLAY.
+  Both the host and the guest need 1.5.0.5.4, and both launchers must stay open while you play.
+  It cannot work through a router that gives every destination another port (many phone hotspots
+  and some providers): the launcher says so, and a VPN works there.
+  To keep your launcher from opening a tunnel when it lists your world: "tunnel": "0" in
+  user/coop.json.
+  On Linux the launcher now also asks the router to open the ports itself (it never could before).
 
 WHERE THINGS ARE
   Saves, settings and logs: user/ in this folder. The game's log: user/log/.

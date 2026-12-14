@@ -111,6 +111,11 @@ class LineTests(unittest.TestCase):
         StandIn.say(self.directory.lines[0], json.dumps({'knock': dict(KNOCK, port=50124), 'more': 1}) + ' ' * 200)
         self.assertTrue(until(lambda: len(self.got) == 2))
         self.assertEqual(self.got, [KNOCK, dict(KNOCK, port=50124)])
+        home = dict(KNOCK, lan='192.168.1.70', lan_port=51000)
+        StandIn.say(self.directory.lines[0], json.dumps({'knock': home}))
+        StandIn.say(self.directory.lines[0], json.dumps({'knock': dict(KNOCK, lan='nonsense', lan_port=51000)}))
+        self.assertTrue(until(lambda: len(self.got) == 4))
+        self.assertEqual(self.got[2:], [home, KNOCK])
 
     def test_what_is_not_a_knock_is_dropped_and_the_line_stays(self):
         line = self.line()

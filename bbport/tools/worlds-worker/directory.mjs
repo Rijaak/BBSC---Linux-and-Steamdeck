@@ -26,6 +26,14 @@ export function listable(address) {
     return true;
 }
 
+// A home-network IPv4 address (10/8, 172.16/12, 192.168/16).
+export function homely(address) {
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(address);
+    if (!m || m.slice(1).some((part) => Number(part) > 255 || (part.length > 1 && part[0] === '0'))) return false;
+    const [a, b] = m.slice(1).map(Number);
+    return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
 export class Directory {
     // now(): seconds; hash(token): a hex digest (async allowed).
     constructor(now, hash) {
@@ -119,7 +127,11 @@ export class Directory {
         this.knocks.set(address, times);
         if (this.knocks.size > 4 * MAX_WORLDS)
             for (const [who, when] of this.knocks) if (when[when.length - 1] <= now - KNOCKS_IN) this.knocks.delete(who);
+        // A guest behind the same router as the host (the same internet address): its home-network
+        // address goes to the host too, and to nobody else, so the two meet without the router.
+        const home = address === world.address && typeof body.lan === 'string' && homely(body.lan) && port(body.lan_port)
+            ? { lan: body.lan, lan_port: body.lan_port } : {};
         return { ok: true, address: world.address, port: world.tunnel,
-                 message: { knock: { address, port: body.port, key } } };
+                 message: { knock: { address, port: body.port, key, ...home } } };
     }
 }
