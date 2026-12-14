@@ -165,6 +165,49 @@ class UpnpTests(unittest.TestCase):
             "Persistent Routes:\n  None\n")
         self.assertEqual(upnp.default_gateways(route_print), [('192.168.1.1', '192.168.1.20')])
 
+    def test_linux_adapters_are_asked_for_their_addresses(self):
+        """2026-12-13: on Linux the host's name gives the loopback address alone, so no search left the PC."""
+        ip_addr = ("1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever\n"
+                   "3: wlan0    inet 192.168.1.70/24 brd 192.168.1.255 scope global dynamic noprefixroute wlan0\\ \n"
+                   "5: tailscale0    inet 100.112.83.115/32 scope global tailscale0\\ \n")
+        with mock.patch.object(upnp.socket, 'gethostbyname_ex', return_value=('deck', [], ['127.0.1.1'])):
+            self.assertEqual(upnp.lan_addresses(ip_addr), ['192.168.1.70'])
+        with mock.patch.object(upnp.socket, 'gethostbyname_ex', side_effect=OSError):
+            self.assertEqual(upnp.lan_addresses(ip_addr), ['192.168.1.70'])
+
+    def test_linux_routers_come_from_the_default_routes_but_the_vpns(self):
+        ip_addr = ("3: wlan0    inet 192.168.1.70/24 brd 192.168.1.255 scope global wlan0\\ \n"
+                   "4: eth0    inet 10.0.0.9/24 scope global eth0\\ \n"
+                   "5: tailscale0    inet 100.112.83.115/32 scope global tailscale0\\ \n")
+        ip_route = ("default via 192.168.1.254 dev wlan0 proto dhcp src 192.168.1.70 metric 600\n"
+                    "default via 10.0.0.1 dev eth0 metric 700\n"
+                    "default via 100.100.100.100 dev tailscale0 src 100.112.83.115\n"
+                    "default dev ppp0 scope link\n")
+        self.assertEqual(upnp.default_gateways(ip_route=ip_route, ip_addr=ip_addr),
+                         [('192.168.1.254', '192.168.1.70'), ('10.0.0.1', '10.0.0.9')])
+        self.assertEqual(upnp.default_gateways(ip_route='', ip_addr=ip_addr), [])
+
+    def test_a_linux_search_goes_straight_to_the_router_too(self):
+        """The whole way on Linux: addresses from the adapters, the router from the default route, and the
+        search sent to it directly (a router whose address does not end in .1, as 192.168.1.254)."""
+        sent = []
+
+        class Sock:
+            def __init__(self, *a): pass
+            def setsockopt(self, *a): pass
+            def bind(self, address): self.address = address
+            def sendto(self, data, target): sent.append((self.address[0], target))
+            def close(self): pass
+        with mock.patch.object(upnp, 'lan_addresses', return_value=['192.168.1.70']), \
+                mock.patch.object(upnp, 'default_gateways', return_value=[('192.168.1.254', '192.168.1.70')]), \
+                mock.patch.object(upnp.socket, 'socket', Sock), \
+                mock.patch('select.select', return_value=([], [], [])):
+            self.assertEqual(upnp.discover(timeout=0.05), [])
+        targets = {target for _address, target in sent}
+        self.assertIn(('192.168.1.254', 1900), targets)
+        self.assertIn(('239.255.255.250', 1900), targets)
+        self.assertTrue(all(address == '192.168.1.70' for address, _t in sent))
+
     def test_public_addresses(self):
         self.assertTrue(upnp.is_public('203.0.113.7'))
         self.assertTrue(upnp.is_public('26.1.2.3'))
