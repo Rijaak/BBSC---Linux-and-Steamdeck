@@ -60,6 +60,10 @@ export class Directory {
         // 1.5.0.5.4: the outside port of the host's tunnel socket (STUN told it); none: no tunnel.
         const tunnel = body.tunnel === undefined ? 0 : body.tunnel;
         if (tunnel !== 0 && !port(tunnel)) return { ok: false, error: 'bad tunnel port' };
+        // 1.5.0.5.4: how many hunters the host's server holds now (its own count); none: not said.
+        const players = body.players;
+        if (players !== undefined && !(Number.isInteger(players) && players >= 0 && players <= 99))
+            return { ok: false, error: 'bad player count' };
         if (!listable(address))
             return { ok: false, error: 'only a public internet address can be listed', address };
         const hashed = await this.hash(token);
@@ -74,7 +78,8 @@ export class Directory {
         }
         const changed = !known || known.name !== name || known.address !== address || known.release !== release
             || known.tunnel !== tunnel;
-        this.worlds.set(id, { name, address, release, tunnel, token: hashed, seen: this.now() });
+        this.worlds.set(id, { name, address, release, tunnel, token: hashed, seen: this.now(),
+                              ...(players === undefined ? {} : { players }) });
         return { ok: true, address, expires: EXPIRES, ...(changed ? { changed: true } : {}) };
     }
 
@@ -94,7 +99,7 @@ export class Directory {
         const now = this.now();
         const worlds = [...this.worlds].map(([id, w]) => ({
             id, name: w.name, address: w.address, release: w.release, age: Math.floor(now - w.seen),
-            ...(w.tunnel ? { tunnel: w.tunnel } : {}) }));
+            ...(w.tunnel ? { tunnel: w.tunnel } : {}), ...(w.players === undefined ? {} : { players: w.players }) }));
         worlds.sort((x, y) => x.age - y.age);
         return { worlds, expires: EXPIRES };
     }

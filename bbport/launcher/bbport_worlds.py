@@ -117,7 +117,7 @@ def _call(url, payload=None, opener=None):
     return answer
 
 
-def announce(url, world_id, token, name, release, opener=None, tunnel=0):
+def announce(url, world_id, token, name, release, opener=None, tunnel=0, players=None):
     """Lists (or renews) this world. Returns the directory's answer: {'ok': True, 'address': the internet
     address it saw this PC at} or {'ok': False, 'error': why}. Raises OSError/ValueError when the
     directory cannot be reached or answers nonsense. `tunnel` (1.5.0.5.4): the outside port of this
@@ -125,6 +125,8 @@ def announce(url, world_id, token, name, release, opener=None, tunnel=0):
     payload = {'id': world_id, 'token': token, 'name': name, 'release': release}
     if tunnel:
         payload['tunnel'] = int(tunnel)
+    if valid_players(players):   # how many hunters the host's server holds now (server_players)
+        payload['players'] = players
     return _call(url + '/announce', payload, opener)
 
 
@@ -140,6 +142,25 @@ def knock(url, world_id, port, key, opener=None, lan=None):
                                  and valid_port(answer.get('port'))):
         raise ValueError('the directory answered a knock with no address')
     return answer
+
+
+def valid_players(value):
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 99
+
+
+def server_players(port=31315, timeout=1.5):
+    """How many games this PC's co-op server holds right now: its WebAPI's /status says so since
+    1.5.0.5.4. None when no server answers here or it is an older one that does not say."""
+    try:
+        connection = http.client.HTTPConnection('127.0.0.1', port, timeout=timeout)
+        try:
+            connection.request('GET', '/status')
+            found = json.loads(connection.getresponse().read(4096).decode('utf-8')).get('players')
+        finally:
+            connection.close()
+    except (OSError, ValueError, AttributeError, http.client.HTTPException):
+        return None
+    return found if valid_players(found) else None
 
 
 def valid_port(value):
@@ -191,6 +212,8 @@ def clean(entry):
     except OSError:
         return None
     found = {'id': world_id, 'name': name, 'address': address, 'release': release, 'age': max(0, int(age))}
+    if valid_players(entry.get('players')):
+        found['players'] = entry['players']   # 1.5.0.5.4: the hunters in that world now
     if valid_port(entry.get('tunnel')):
         found['tunnel'] = entry['tunnel']   # 1.5.0.5.4: the host can be reached through its tunnel
     return found
@@ -251,8 +274,9 @@ class Announcer:
     not said twice in a row. stop() withdraws the entry."""
 
     def __init__(self, url, world_id, token, name, release, still, said=None, every=ANNOUNCE_EVERY,
-                 opener=None, tunnel=None):
+                 opener=None, tunnel=None, players=server_players):
         self.url, self.world_id, self.token, self.name, self.release = url, world_id, token, name, release
+        self.players = players or (lambda: None)
         self.tunnel = tunnel or (lambda: 0)   # 1.5.0.5.4: the tunnel socket's outside port right now
         self.still, self.said, self.every, self.opener = still, said or (lambda state, text: None), every, opener
         self.address = ''
@@ -264,7 +288,7 @@ class Announcer:
         """One announcement. Returns the state said."""
         try:
             answer = announce(self.url, self.world_id, self.token, self.name, self.release, self.opener,
-                              self.tunnel())
+                              self.tunnel(), self.players())
         except (OSError, ValueError) as error:
             state, text = 'unreachable', str(error)
         else:

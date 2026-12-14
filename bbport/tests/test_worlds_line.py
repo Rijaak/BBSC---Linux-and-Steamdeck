@@ -149,6 +149,54 @@ class LineTests(unittest.TestCase):
         line.stop()
         self.assertFalse(line.alive())
 
+    def test_the_servers_own_count_is_read_and_announced(self):
+        """1.5.0.5.4: the co-op server's /status says how many games it holds; a hosting launcher passes it on."""
+        import http.server
+
+        answers = {'body': b'{"ok":true,"service":"shadnet-webapi","players":3}'}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(answers['body'])))
+                self.end_headers()
+                self.wfile.write(answers['body'])
+            def log_message(self, *a): pass
+        server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        port = server.server_address[1]
+        self.assertEqual(w.server_players(port), 3)
+        for body in (b'{"ok":true,"service":"shadnet-webapi"}', b'{"players":"3"}', b'{"players":-1}', b'{"players":true}',
+                     b'nonsense', b'[]'):
+            answers['body'] = body
+            self.assertIsNone(w.server_players(port), body)
+        with socket.socket() as free:
+            free.bind(('127.0.0.1', 0))
+            dead = free.getsockname()[1]
+        self.assertIsNone(w.server_players(dead, timeout=0.3))
+        sent = []
+
+        class Answer:
+            def read(self, _n): return b'{"ok": true, "address": "8.8.4.4"}'
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def opener(request, timeout=0):
+            sent.append(json.loads(request.data))
+            return Answer()
+        count = {'now': 2}
+        announcer = w.Announcer('http://d', 'a' * 16, '1' * 32, 'Wraith', '1.5.0', lambda: True, opener=opener,
+                                players=lambda: count['now'])
+        announcer.once()
+        count['now'] = None
+        announcer.once()
+        self.assertEqual(sent[0]['players'], 2)
+        self.assertNotIn('players', sent[1])
+        self.assertEqual(w.clean({'id': 'a' * 16, 'name': 'Wraith', 'address': '8.8.4.4', 'players': 4})['players'], 4)
+        self.assertNotIn('players', w.clean({'id': 'a' * 16, 'name': 'Wraith', 'address': '8.8.4.4', 'players': 400}))
+
     def test_the_tunnel_port_rides_the_announcement_and_the_list(self):
         sent = []
 
