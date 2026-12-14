@@ -10,7 +10,7 @@ const put = (d, over = {}, address = '8.8.4.4') => d.announce(address, { id: A, 
 
 test('listed with the caller address; body address ignored', async () => {
     const [d] = make();
-    assert.deepEqual(await put(d, { address: '1.2.3.4' }), { ok: true, address: '8.8.4.4', expires: EXPIRES });
+    assert.deepEqual(await put(d, { address: '1.2.3.4' }), { ok: true, address: '8.8.4.4', expires: EXPIRES, changed: true });
     assert.deepEqual(d.listing().worlds, [{ id: A, name: 'Wraith', address: '8.8.4.4', release: '1.5.0', age: 0 }]);
 });
 test('only public addresses', async () => {
@@ -49,4 +49,52 @@ test('caps', async () => {
     for (let n = 0; n < PER_ADDRESS; n++) assert.equal((await put(d, { id: n.toString(16).padStart(16, '0') })).ok, true);
     assert.equal((await put(d, { id: 'f'.repeat(16) })).ok, false);
     assert.equal((await put(d, { id: 'f'.repeat(16) }, '8.8.8.8')).ok, true);
+});
+
+// --- 1.5.0.5.4: the tunnel's port and the knock ---
+import { KNOCKS, KNOCKS_IN } from './directory.mjs';
+const KEY = 'ab'.repeat(16);
+test('a tunnel port is listed, a bad one refused, and a change is told to the keeper', async () => {
+    const [d] = make();
+    assert.equal((await put(d, { tunnel: 80 })).ok, false);
+    assert.equal((await put(d, { tunnel: '40001' })).ok, false);
+    assert.equal((await put(d, { tunnel: 40001 })).changed, true);
+    assert.equal((await put(d, { tunnel: 40001 })).changed, undefined);
+    assert.equal((await put(d, { tunnel: 40002 })).changed, true);
+    assert.equal(d.listing().worlds[0].tunnel, 40002);
+    const [e] = make();
+    await put(e);
+    assert.equal('tunnel' in e.listing().worlds[0], false);
+});
+test('a knock is handed on with the address the platform saw', async () => {
+    const [d] = make();
+    await put(d, { tunnel: 40001 });
+    assert.deepEqual(d.knock('9.9.9.9', { id: A, port: 50123, key: KEY, address: '1.1.1.1' }),
+        { ok: true, address: '8.8.4.4', port: 40001, message: { knock: { address: '9.9.9.9', port: 50123, key: KEY } } });
+});
+test('knocks that are refused', async () => {
+    const [d, c] = make();
+    await put(d);
+    assert.equal(d.knock('9.9.9.9', { id: A, port: 50123, key: KEY }).error, 'this host has no tunnel');
+    await put(d, { tunnel: 40001 });
+    assert.equal(d.knock('192.168.1.9', { id: A, port: 50123, key: KEY }).ok, false);
+    assert.equal(d.knock('9.9.9.9', { id: 'b'.repeat(16), port: 50123, key: KEY }).ok, false);
+    for (const bad of [{ port: 80 }, { port: '50123' }, { key: 'short' }, { key: 5 }, { id: 7 }])
+        assert.equal(d.knock('9.9.9.9', { id: A, port: 50123, key: KEY, ...bad }).ok, false);
+    for (let n = 0; n < KNOCKS; n++) assert.equal(d.knock('9.9.9.9', { id: A, port: 50123, key: KEY }).ok, true);
+    assert.equal(d.knock('9.9.9.9', { id: A, port: 50123, key: KEY }).ok, false, 'too many');
+    assert.equal(d.knock('9.9.9.10', { id: A, port: 50123, key: KEY }).ok, true, 'another address may');
+    c.t += KNOCKS_IN + 1;
+    await put(d, { tunnel: 40001 });
+    assert.equal(d.knock('9.9.9.9', { id: A, port: 50123, key: KEY }).ok, true, 'and again a minute later');
+    c.t += EXPIRES + 1;
+    assert.equal(d.knock('9.9.9.9', { id: A, port: 50123, key: KEY }).error, 'this world is not listed any more');
+});
+test('the host line is for the token that listed the world', async () => {
+    const [d] = make();
+    await put(d);
+    assert.equal(await d.owns(A, TA), true);
+    assert.equal(await d.owns(A, TB), false);
+    assert.equal(await d.owns('b'.repeat(16), TA), false);
+    assert.equal(await d.owns(A, null), false);
 });

@@ -15,12 +15,17 @@ who reads the list: it is the host's choice, off by default ('list_world' in coo
 The community's directory is built in (DEFAULT_DIRECTORY); coop.json 'directory' names another,
 'none' turns the list off.
 """
+import base64
 import http.client
 import json
+import os
 import re
 import secrets
 import socket
+import struct
 import threading
+import time
+import urllib.parse
 import urllib.error
 import urllib.request
 
@@ -33,6 +38,8 @@ WORLD_ID = re.compile(r'[0-9a-f]{16,32}')
 RELEASE = re.compile(r'[0-9A-Za-z.+-]{1,24}')
 ADDRESS = re.compile(r'\d{1,3}(?:\.\d{1,3}){3}')
 MAX_LIST = 200
+KEY = re.compile(r'[0-9a-f]{32}')
+EXTRA_HEADERS = {}       # tests: what a local directory needs to see (the caller's address)
 # The community's directory (a Cloudflare Worker of tools/worlds-worker, deployed 2026-12-13 under the
 # community account). coop.json 'directory' names another one; 'none' turns the list off.
 DEFAULT_DIRECTORY = 'https://yt-worlds.yharnam-together.workers.dev'
@@ -101,7 +108,7 @@ def _call(url, payload=None, opener=None):
     data = None if payload is None else json.dumps(payload).encode('utf-8')
     request = urllib.request.Request(url, data=data, method='GET' if data is None else 'POST',
                                      headers={'Content-Type': 'application/json',
-                                              'User-Agent': 'YharnamTogether-launcher'})
+                                              'User-Agent': 'YharnamTogether-launcher', **EXTRA_HEADERS})
     with (opener or open_v4)(request, timeout=TIMEOUT) as response:
         body = response.read(256 * 1024)
     answer = json.loads(body.decode('utf-8'))
@@ -110,12 +117,43 @@ def _call(url, payload=None, opener=None):
     return answer
 
 
-def announce(url, world_id, token, name, release, opener=None):
+def announce(url, world_id, token, name, release, opener=None, tunnel=0):
     """Lists (or renews) this world. Returns the directory's answer: {'ok': True, 'address': the internet
     address it saw this PC at} or {'ok': False, 'error': why}. Raises OSError/ValueError when the
-    directory cannot be reached or answers nonsense."""
-    return _call(url + '/announce', {'id': world_id, 'token': token, 'name': name, 'release': release},
-                 opener)
+    directory cannot be reached or answers nonsense. `tunnel` (1.5.0.5.4): the outside port of this
+    host's tunnel socket, 0 for none."""
+    payload = {'id': world_id, 'token': token, 'name': name, 'release': release}
+    if tunnel:
+        payload['tunnel'] = int(tunnel)
+    return _call(url + '/announce', payload, opener)
+
+
+def knock(url, world_id, port, key, opener=None):
+    """1.5.0.5.4, a guest: asks a listed host to punch towards this PC's tunnel socket (its outside
+    `port`; `key` is 32 hex digits both sides then send each other). Returns {'ok': True, 'address',
+    'port'}: where to punch, or {'ok': False, 'error'}. Raises OSError/ValueError as announce does."""
+    answer = _call(url + '/knock', {'id': world_id, 'port': int(port), 'key': key}, opener)
+    if answer.get('ok') and not (isinstance(answer.get('address'), str) and ADDRESS.fullmatch(answer['address'])
+                                 and valid_port(answer.get('port'))):
+        raise ValueError('the directory answered a knock with no address')
+    return answer
+
+
+def valid_port(value):
+    return isinstance(value, int) and not isinstance(value, bool) and 1024 <= value <= 65535
+
+
+def clean_knock(message):
+    """A knock as the host's line delivered it: {'address', 'port', 'key'}, None when it is not one."""
+    found = message.get('knock') if isinstance(message, dict) else None
+    if not (isinstance(found, dict) and isinstance(found.get('address'), str) and ADDRESS.fullmatch(found['address'])
+            and valid_port(found.get('port')) and isinstance(found.get('key'), str) and KEY.fullmatch(found['key'])):
+        return None
+    try:
+        socket.inet_aton(found['address'])
+    except OSError:
+        return None
+    return {'address': found['address'], 'port': found['port'], 'key': found['key']}
 
 
 def withdraw(url, world_id, token, opener=None):
@@ -142,7 +180,10 @@ def clean(entry):
         socket.inet_aton(address)
     except OSError:
         return None
-    return {'id': world_id, 'name': name, 'address': address, 'release': release, 'age': max(0, int(age))}
+    found = {'id': world_id, 'name': name, 'address': address, 'release': release, 'age': max(0, int(age))}
+    if valid_port(entry.get('tunnel')):
+        found['tunnel'] = entry['tunnel']   # 1.5.0.5.4: the host can be reached through its tunnel
+    return found
 
 
 def worlds(url, opener=None):
@@ -182,7 +223,7 @@ def wants_listing(settings, hosts_here):
     return settings.get('list_world') == '1' and bool(directory_url(settings)) and hosts_here
 
 
-def list_world(settings, release, still, said=None, save=None, every=ANNOUNCE_EVERY, opener=None):
+def list_world(settings, release, still, said=None, save=None, every=ANNOUNCE_EVERY, opener=None, tunnel=None):
     """Starts announcing this PC's world (wants_listing was checked by the caller) and returns the
     Announcer. The entry's id and token are made the first time and kept (`save(settings)`)."""
     if not (WORLD_ID.fullmatch(settings.get('world_id') or '') and settings.get('world_token')):
@@ -190,7 +231,7 @@ def list_world(settings, release, still, said=None, save=None, every=ANNOUNCE_EV
         if save:
             save(settings)
     return Announcer(directory_url(settings), settings['world_id'], settings['world_token'],
-                     world_name(settings), release, still, said, every, opener).start()
+                     world_name(settings), release, still, said, every, opener, tunnel).start()
 
 
 class Announcer:
@@ -200,8 +241,9 @@ class Announcer:
     not said twice in a row. stop() withdraws the entry."""
 
     def __init__(self, url, world_id, token, name, release, still, said=None, every=ANNOUNCE_EVERY,
-                 opener=None):
+                 opener=None, tunnel=None):
         self.url, self.world_id, self.token, self.name, self.release = url, world_id, token, name, release
+        self.tunnel = tunnel or (lambda: 0)   # 1.5.0.5.4: the tunnel socket's outside port right now
         self.still, self.said, self.every, self.opener = still, said or (lambda state, text: None), every, opener
         self.address = ''
         self._stop = threading.Event()
@@ -211,7 +253,8 @@ class Announcer:
     def once(self):
         """One announcement. Returns the state said."""
         try:
-            answer = announce(self.url, self.world_id, self.token, self.name, self.release, self.opener)
+            answer = announce(self.url, self.world_id, self.token, self.name, self.release, self.opener,
+                              self.tunnel())
         except (OSError, ValueError) as error:
             state, text = 'unreachable', str(error)
         else:
@@ -237,6 +280,191 @@ class Announcer:
     def start(self):
         if self._thread is None:
             self._thread = threading.Thread(target=self._run, name='worlds-announcer', daemon=True)
+            self._thread.start()
+        return self
+
+    def stop(self, wait=3.0):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(wait)
+            self._thread = None
+
+
+# --- 1.5.0.5.4: the host's line to the directory -----------------------------------------------------
+# A guest's knock has to reach the host at once, and the host's router lets nothing in: so the host
+# keeps one WebSocket open to the directory (GET /host), and the directory hands each knock down it.
+# A WebSocket by hand (RFC 6455), over IPv4 as everything else here: text frames only, "ping" every
+# PING_EVERY seconds answered "pong" (the Worker answers it without waking).
+PING_EVERY = 30.0
+LINE_QUIET = 75.0
+LINE_RETRY = (2, 5, 15, 30, 60)
+
+
+class LineError(OSError):
+    pass
+
+
+def _line_context():
+    try:
+        import bbport_auth
+        context = bbport_auth.truststore_context()
+    except Exception:  # noqa: BLE001
+        context = None
+    if context is None:
+        import ssl
+        context = ssl.create_default_context()
+    return context
+
+
+def line_open(url, world_id, token, timeout=TIMEOUT):
+    """Opens the host's WebSocket to the directory and returns its socket. Raises OSError (LineError
+    with the directory's words when it refused)."""
+    parts = urllib.parse.urlsplit(url)
+    secure = parts.scheme == 'https'
+    port = parts.port or (443 if secure else 80)
+    sock = socket.create_connection((parts.hostname, port), timeout=timeout, source_address=('0.0.0.0', 0))
+    try:
+        if secure:
+            sock = _line_context().wrap_socket(sock, server_hostname=parts.hostname)
+        nonce = base64.b64encode(os.urandom(16)).decode('ascii')
+        headers = {'Host': parts.netloc, 'Upgrade': 'websocket', 'Connection': 'Upgrade',
+                   'Sec-WebSocket-Key': nonce, 'Sec-WebSocket-Version': '13', 'X-World-Token': token,
+                   'User-Agent': 'YharnamTogether-launcher', **EXTRA_HEADERS}
+        path = (parts.path.rstrip('/') or '') + '/host?id=' + urllib.parse.quote(world_id)
+        sock.sendall((f'GET {path} HTTP/1.1\r\n' + ''.join(f'{k}: {v}\r\n' for k, v in headers.items())
+                      + '\r\n').encode('ascii'))
+        head = b''
+        while b'\r\n\r\n' not in head:
+            chunk = sock.recv(1)
+            if not chunk or len(head) > 8192:
+                raise LineError('the directory closed the line')
+            head += chunk
+        status = head.split(b'\r\n', 1)[0].decode('latin-1')
+        if ' 101 ' not in status + ' ':
+            raise LineError(status.split(' ', 1)[-1])
+        return sock
+    except BaseException:
+        sock.close()
+        raise
+
+
+def line_send(sock, text, opcode=1):
+    data = text.encode('utf-8') if isinstance(text, str) else text
+    mask = os.urandom(4)
+    size = len(data)
+    head = bytes([0x80 | opcode]) + (bytes([0x80 | size]) if size < 126 else bytes([0x80 | 126]) + struct.pack('!H', size))
+    sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+
+def _line_read(sock, count):
+    data = b''
+    while len(data) < count:
+        chunk = sock.recv(count - len(data))
+        if not chunk:
+            raise LineError('the directory closed the line')
+        data += chunk
+    return data
+
+
+def line_receive(sock):
+    """One message: (opcode, bytes). Pings are answered here; a close raises LineError. A socket timeout
+    (nothing arrived) is socket.timeout, as the socket's own."""
+    first = sock.recv(1)   # the only place a timeout may strike: between messages
+    if not first:
+        raise LineError('the directory closed the line')
+    second = _line_read(sock, 1)[0]
+    opcode, size = first[0] & 0x0F, second & 0x7F
+    old = sock.gettimeout()
+    sock.settimeout(TIMEOUT)
+    try:
+        if size == 126:
+            size = struct.unpack('!H', _line_read(sock, 2))[0]
+        elif size == 127:
+            size = struct.unpack('!Q', _line_read(sock, 8))[0]
+        if size > 65536:
+            raise LineError('the directory sent too much')
+        mask = _line_read(sock, 4) if second & 0x80 else None
+        data = _line_read(sock, size)
+    finally:
+        sock.settimeout(old)
+    if mask:
+        data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+    if opcode == 8:
+        raise LineError('the directory closed the line')
+    if opcode == 9:
+        line_send(sock, data, opcode=10)
+    return opcode, data
+
+
+class HostLine:
+    """Keeps the host's line open while `still()` is true and calls `knocked(knock)` for each guest's
+    knock ({'address', 'port', 'key'}), from a thread of its own. The world must be listed first (the
+    directory refuses a line for a world it does not list): a refusal is tried again later."""
+
+    def __init__(self, url, world_id, token, still, knocked, said=None, retry=LINE_RETRY, ping=PING_EVERY):
+        self.url, self.world_id, self.token, self.still, self.knocked = url, world_id, token, still, knocked
+        self.said, self.retry, self.ping = said or (lambda text: None), retry, ping
+        self.open = False
+        self._stop = threading.Event()
+        self._sock = None
+        self._thread = None
+
+    def _session(self):
+        sock = self._sock = line_open(self.url, self.world_id, self.token)
+        self.open = True
+        self.said('line open')
+        sock.settimeout(1.0)
+        pinged = heard = time.monotonic()
+        while not self._stop.is_set() and self.still():
+            now = time.monotonic()
+            if now - pinged >= self.ping:
+                line_send(sock, 'ping')
+                pinged = now
+            if now - heard > max(LINE_QUIET, 2.5 * self.ping):
+                raise LineError('the line went quiet')
+            try:
+                opcode, data = line_receive(sock)
+            except socket.timeout:
+                continue
+            heard = time.monotonic()
+            if opcode != 1 or data == b'pong':
+                continue
+            try:
+                found = clean_knock(json.loads(data.decode('utf-8')))
+            except (ValueError, UnicodeDecodeError):
+                found = None
+            if found:
+                try:
+                    self.knocked(found)
+                except Exception:  # noqa: BLE001 - one knock gone wrong never closes the line
+                    pass
+
+    def _run(self):
+        tries = 0
+        while not self._stop.is_set() and self.still():
+            try:
+                self._session()
+                tries = 0
+            except (OSError, ValueError) as error:
+                if self.open:
+                    tries = 0
+                self.said(f'line closed: {error}')
+            finally:
+                self.open = False
+                if self._sock is not None:
+                    try:
+                        self._sock.close()
+                    except OSError:
+                        pass
+            self._stop.wait(self.retry[min(tries, len(self.retry) - 1)])
+            tries += 1
+
+    def alive(self):
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self):
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._run, name='worlds-host-line', daemon=True)
             self._thread.start()
         return self
 
