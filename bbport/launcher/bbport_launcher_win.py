@@ -227,6 +227,7 @@ import bbport_auth  # noqa: E402
 import bbport_upnp  # noqa: E402
 import bbport_worlds  # noqa: E402
 import bbport_tunnel  # noqa: E402
+import bbport_board  # noqa: E402
 import bbport_support  # noqa: E402
 
 LANG = 'en'
@@ -4909,7 +4910,7 @@ class Launcher:
         self.coop_announcer, self.coop_tunnel = bbport_tunnel.host_listing(
             settings, bbport_worlds, bbport_coop.release_version_of(PORT_DIR),
             lambda: self.coop.get('list_world') == '1' and bbport_coop.servers_running(), said,
-            lambda changed: bbport_coop.save_settings(PORT_DIR, changed), print)
+            lambda changed: bbport_coop.save_settings(PORT_DIR, changed), print, bbport_board.players)
 
     def coop_listing_said(self):
         """The worlds window's line on this PC's own entry."""
@@ -5677,7 +5678,10 @@ class Launcher:
                 self.coop['prepared'] = key
                 bbport_coop.save_settings(PORT_DIR, self.coop)
             # The same steps Bloodborne.exe and a Steam shortcut take (play_coop_without_window).
-            settings = bbport_tunnel.guest_settings(settings, bbport_worlds, print)
+            # 1.5.0.5.4: the game talks to this PC's switchboard, so its worlds screen can change worlds.
+            settings = bbport_board.play_settings(
+                PORT_DIR, self.coop, settings, bbport_coop, bbport_worlds, bbport_tunnel,
+                lambda changed: bbport_coop.save_settings(PORT_DIR, changed), print, self.coop_list_world)
             settings, root, note = bbport_coop.launch_settings(
                 PORT_DIR, settings, say=lambda text: self.coop_say(_(text)), on_prepared=prepared)
         except bbport_coop.UnknownServer as error:
@@ -5797,6 +5801,7 @@ class Launcher:
         playing, self.coop_playing = getattr(self, 'coop_playing', None), None
         if not (what == 'retry' and playing):
             bbport_tunnel.close_guest()   # 1.5.0.5.4: the game closed, its tunnel with it (a retry keeps it)
+            bbport_board.close()
         if what == 'retry' and playing:
             settings, root = playing
             account, secret = bbport_coop.player_id_for(self.coop, settings['server'])
@@ -8170,16 +8175,12 @@ def play_coop_without_window(app):
                 bbport_upnp.open_ports()
         except Exception:  # noqa: BLE001 - the game still starts; its team screen says what is missing
             pass
-        # 1.5.0.5.3: the world goes on the list here too, for as long as the server runs.
-        try:
-            if bbport_worlds.wants_listing(coop, bbport_coop.hosts_here(coop)) and bbport_coop.servers_running():
-                bbport_tunnel.host_listing(coop, bbport_worlds, bbport_coop.release_version_of(PORT_DIR),
-                                           bbport_coop.servers_running, None,
-                                           lambda changed: bbport_coop.save_settings(PORT_DIR, changed))
-        except Exception:  # noqa: BLE001
-            pass
+        # 1.5.0.5.4: the board keeper sends the game on to its world and lists this PC's own (1.5.0.5.3)
+        # for as long as the game runs; the game's worlds screen can change either.
         settings, root, _note = bbport_coop.launch_settings(
-            PORT_DIR, bbport_tunnel.guest_settings(bbport_coop.played_settings(coop), bbport_worlds),
+            PORT_DIR, bbport_board.play_settings(
+                PORT_DIR, coop, bbport_coop.played_settings(coop), bbport_coop, bbport_worlds, bbport_tunnel,
+                lambda changed: bbport_coop.save_settings(PORT_DIR, changed)),
             say=lambda _text: None, on_prepared=prepared)
     except bbport_coop.UnknownServer as error:
         show_error_box(_(bbport_coop.UNKNOWN_SERVER_TEXT).format(error.host))
@@ -8193,6 +8194,7 @@ def play_coop_without_window(app):
     env = bbport_coop.game_environment(game_environment(app), settings, PORT_DIR, root)
     code = start_game(run_command(), env, log_path).wait()
     bbport_tunnel.close_guest()
+    bbport_board.close()
     if hosted:
         # The server this start made goes once nothing of this install uses it (as the launcher's does).
         try:

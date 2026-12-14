@@ -613,7 +613,7 @@ def home_address(port):
     return (address, port) if home else None
 
 
-def join(knock, said=None, servers=None, address='127.0.0.1', ports=(LINK_PORT, TCP_PORTS)):
+def join(knock, said=None, servers=None, address='127.0.0.1', ports=(LINK_PORT, TCP_PORTS), serve=True):
     """A guest's tunnel to a listed host. `knock(port, key, lan)` asks the directory (bbport_worlds.knock with
     the world filled in) and returns its answer. Returns (endpoint, peer, '') once the game's three ports
     are served on this PC, or (None, None, why)."""
@@ -635,7 +635,8 @@ def join(knock, said=None, servers=None, address='127.0.0.1', ports=(LINK_PORT, 
         peer = endpoint.connect(token, [(answer['address'], answer['port'])])
         if peer is None:
             raise ValueError(JOIN_FAILED['no_path'])
-        endpoint.serve(peer, address)
+        if serve:   # not for the switchboard: it has the game's ports itself
+            endpoint.serve(peer, address)
         return endpoint, peer, ''
     except (OSError, ValueError) as error:
         endpoint.close()
@@ -686,7 +687,7 @@ def guest_settings(settings, worlds, said=None, reachable=None, joins=None):
     return dict(settings, via_tunnel='127.0.0.1')
 
 
-def host_listing(settings, worlds, release, still, said=None, save=None, tunnel_said=None):
+def host_listing(settings, worlds, release, still, said=None, save=None, tunnel_said=None, players=None):
     """A hosting PC: lists its world (worlds.list_world) and, unless 'tunnel' is '0', opens its tunnel and
     its line to the directory so guests can knock. Everything ends by itself once `still()` is false.
     Returns (the Announcer, the Host or None)."""
@@ -696,7 +697,8 @@ def host_listing(settings, worlds, release, still, said=None, save=None, tunnel_
             host = Host(tunnel_said)
         except OSError:
             host = None
-    announcer = worlds.list_world(settings, release, still, said, save, tunnel=host.port if host else None)
+    more = {'players': players} if players else {}   # how many hunters: the board keeper's count
+    announcer = worlds.list_world(settings, release, still, said, save, tunnel=host.port if host else None, **more)
     if host is None:
         return announcer, None
     host.changed = announcer.once
