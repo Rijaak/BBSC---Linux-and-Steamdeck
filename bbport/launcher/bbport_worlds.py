@@ -306,7 +306,11 @@ class Announcer:
     def _run(self):
         while not self._stop.is_set() and self.still():
             self.once()
-            self._stop.wait(self.every)
+            # In short waits: a host who stops or unlists is off the list within a second, not at the
+            # next announcement (found 2026-12-14: the in-game switch left the world listed a minute).
+            until = time.monotonic() + self.every
+            while time.monotonic() < until and not self._stop.is_set() and self.still():
+                self._stop.wait(min(1.0, max(0.0, until - time.monotonic())))
         withdraw(self.url, self.world_id, self.token, self.opener)
 
     def alive(self):
