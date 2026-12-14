@@ -4409,6 +4409,7 @@ struct HostsPage {
     int row = 0; // 0: this PC's own world, 1..: Board::worlds[row - 1]
     int top = 0;
     std::string joining; // the world asked for, until the keeper answered
+    double asked_at = 0.0; // when the list was last asked for: again every so often while the page is open
 };
 HostsPage hosts;
 
@@ -4417,6 +4418,7 @@ void OpenHosts() {
     hosts.row = 0;
     hosts.top = 0;
     hosts.joining.clear();
+    hosts.asked_at = ImGui::GetTime();
     Board::Ask("refresh");
 }
 
@@ -4576,7 +4578,8 @@ void DrawHosts(ImDrawList* draw, ImVec2 win, ImVec2 size) {
     const Board::World* focused_world = hosts.row > 0 ? &Board::worlds[hosts.row - 1] : nullptr;
     if (state.busy) {
         // one thing at a time: the keeper is joining or starting a world
-    } else if (refresh) {
+    } else if (refresh || ImGui::GetTime() - hosts.asked_at > 15.0) {
+        hosts.asked_at = ImGui::GetTime();
         Board::Ask("refresh");
     } else if (list) {
         Board::Ask("list", {}, state.listed ? 0 : 1);
