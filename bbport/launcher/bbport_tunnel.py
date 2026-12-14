@@ -524,9 +524,9 @@ class Host:
     REFRESH_S seconds, which also keeps the router's opening), and a punch towards every guest that
     knocks. `said(text)` hears what happens."""
 
-    def __init__(self, said=None, servers=STUN_SERVERS, server='127.0.0.1'):
+    def __init__(self, said=None, servers=None, server='127.0.0.1'):
         self.said = said or (lambda text: None)
-        self.servers = servers
+        self.servers = servers or STUN_SERVERS
         self.endpoint = Endpoint('host', server=server, said=self.said)
         self.public = None          # (address, port) as the internet sees the socket
         self.kind = 'unknown'
@@ -553,7 +553,10 @@ class Host:
     def knocked(self, knock):
         """A guest's knock from the directory's line: punch towards it."""
         self.said(f"tunnel: a guest knocks from {knock['address']}")
-        self.endpoint.expect(bytes.fromhex(knock['key']), [(knock['address'], knock['port'])])
+        candidates = [(knock['address'], knock['port'])]
+        if knock.get('lan'):   # behind the same router as this PC: over the home network
+            candidates.append((knock['lan'], knock['lan_port']))
+        self.endpoint.expect(bytes.fromhex(knock['key']), candidates)
 
     def guests(self):
         return sum(1 for peer in self.endpoint.peers.values() if peer.joined.is_set() and peer.alive)
@@ -575,14 +578,28 @@ JOIN_FAILED = {
 }
 
 
-def join(knock, said=None, servers=STUN_SERVERS, address='127.0.0.1', ports=(LINK_PORT, TCP_PORTS)):
-    """A guest's tunnel to a listed host. `knock(port, key)` asks the directory (bbport_worlds.knock with
+def home_address(port):
+    """(this PC's address on its home network, port), None when it has none: what a host behind the same
+    router punches towards."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(('192.0.2.1', 9))     # nothing is sent: it only asks which adapter leads out
+            address = probe.getsockname()[0]
+    except OSError:
+        return None
+    first, second = (int(part) for part in address.split('.')[:2])
+    home = first == 10 or (first == 172 and 16 <= second <= 31) or (first == 192 and second == 168)
+    return (address, port) if home else None
+
+
+def join(knock, said=None, servers=None, address='127.0.0.1', ports=(LINK_PORT, TCP_PORTS)):
+    """A guest's tunnel to a listed host. `knock(port, key, lan)` asks the directory (bbport_worlds.knock with
     the world filled in) and returns its answer. Returns (endpoint, peer, '') once the game's three ports
     are served on this PC, or (None, None, why)."""
     said = said or (lambda text: None)
     endpoint = Endpoint('guest', said=said, ports=ports, asks=TCP_PORTS)
     try:
-        answers = endpoint.public_address(servers)
+        answers = endpoint.public_address(servers or STUN_SERVERS)
         kind = nat_kind(answers)
         found = next((answer for answer in answers if answer), None)
         if not found:
@@ -590,7 +607,7 @@ def join(knock, said=None, servers=STUN_SERVERS, address='127.0.0.1', ports=(LIN
         if kind == 'strict':
             raise ValueError(JOIN_FAILED['strict'])
         token = new_token()
-        answer = knock(found[1], token.hex())
+        answer = knock(found[1], token.hex(), home_address(endpoint.port))
         if not answer.get('ok'):
             raise ValueError(str(answer.get('error') or 'the directory refused the knock')[:200])
         said(f"tunnel: knocked; punching towards {answer['address']}")
@@ -602,3 +619,73 @@ def join(knock, said=None, servers=STUN_SERVERS, address='127.0.0.1', ports=(LIN
     except (OSError, ValueError) as error:
         endpoint.close()
         return None, None, str(error)
+
+
+# --- what the launcher calls ---------------------------------------------------------------------------
+PORTS_TAKEN = ('The tunnel needs the co-op ports on this PC, and something uses them: stop the co-op server '
+               'on this PC (Co-op setup > Stop server), then press PLAY again.')
+NO_TUNNEL = "Could not open a tunnel to this host's world. {}"
+_guest = {'endpoint': None}
+
+
+def close_guest():
+    """This process's guest tunnel ends (the game closed, or another PLAY starts)."""
+    endpoint, _guest['endpoint'] = _guest['endpoint'], None
+    if endpoint is not None:
+        endpoint.close()
+
+
+def wants_tunnel(settings):
+    """Whether these co-op settings join a listed world the worlds window chose: its address is still the
+    host typed in, and the server is not the public one."""
+    return bool(settings.get('via_world')) and settings.get('server_type') != 'global' \
+        and settings.get('host_ip') == settings.get('via_address')
+
+
+def guest_settings(settings, worlds, said=None, reachable=None, joins=None):
+    """PLAY, off the window's thread: the settings the game starts with. A world joined from the list whose
+    host does not answer directly is reached through its tunnel: 'via_tunnel' then names this PC's end.
+    Raises RuntimeError with words for the player when no tunnel opens."""
+    close_guest()
+    if not wants_tunnel(settings):
+        return settings
+    if (reachable or worlds.reachable)(settings['host_ip'], WEBAPI_PORT):
+        return settings     # the host's router lets this PC in: no tunnel is needed
+    url = worlds.directory_url(settings)
+    if not url:
+        raise RuntimeError(NO_TUNNEL.format('No worlds list is set up.'))
+
+    def knock(port, key, lan=None):
+        return worlds.knock(url, settings['via_world'], port, key, lan=lan)
+    endpoint, _peer, why = (joins or join)(knock, said)
+    if endpoint is None:
+        raise RuntimeError(PORTS_TAKEN if 'ddress already in use' in why or '10048' in why
+                           else NO_TUNNEL.format(why))
+    _guest['endpoint'] = endpoint
+    return dict(settings, via_tunnel='127.0.0.1')
+
+
+def host_listing(settings, worlds, release, still, said=None, save=None, tunnel_said=None):
+    """A hosting PC: lists its world (worlds.list_world) and, unless 'tunnel' is '0', opens its tunnel and
+    its line to the directory so guests can knock. Everything ends by itself once `still()` is false.
+    Returns (the Announcer, the Host or None)."""
+    host = None
+    if settings.get('tunnel', '1') != '0':
+        try:
+            host = Host(tunnel_said)
+        except OSError:
+            host = None
+    announcer = worlds.list_world(settings, release, still, said, save, tunnel=host.port if host else None)
+    if host is None:
+        return announcer, None
+    host.changed = announcer.once
+    line = worlds.HostLine(worlds.directory_url(settings), settings['world_id'], settings['world_token'],
+                           still, host.knocked, tunnel_said).start()
+
+    def watch():
+        while still() and announcer.alive():
+            time.sleep(1.0)
+        line.stop()
+        host.close()
+    threading.Thread(target=watch, daemon=True).start()
+    return announcer, host

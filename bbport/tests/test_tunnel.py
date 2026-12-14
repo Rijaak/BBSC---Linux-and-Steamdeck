@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'launcher'))
@@ -282,7 +283,8 @@ class SessionTests(unittest.TestCase):
         self.host.endpoint.link_port, self.host.endpoint.tcp_ports = self.rig.ports
         self.addCleanup(self.host.close)
 
-    def knock(self, port, key):
+    def knock(self, port, key, lan=None):
+        self.lan = lan
         self.host.knocked({'address': '127.0.0.1', 'port': port, 'key': key})
         return {'ok': True, 'address': '127.0.0.1', 'port': self.host.port()}
 
@@ -301,6 +303,28 @@ class SessionTests(unittest.TestCase):
         game.sendto(b'hello', ('127.0.0.1', ports[0]))
         self.assertEqual(game.recvfrom(100)[0], b'echo:hello')
 
+    def test_a_guest_behind_the_same_router_is_met_over_the_home_network(self):
+        """The directory names the host's internet address, which a router often does not send back in
+        (no hairpin): the host punches towards the guest's home address too, and that is the path."""
+        dead = free_port(socket.SOCK_DGRAM)
+        ports = (free_port(socket.SOCK_DGRAM), (free_port(), free_port()))
+
+        def knock(port, key, lan=None):
+            self.host.knocked({'address': '127.0.0.1', 'port': dead, 'key': key, 'lan': '127.0.0.1', 'lan_port': port})
+            return {'ok': True, 'address': '127.0.0.1', 'port': dead}     # the hairpin leads nowhere
+        endpoint, peer, why = t.join(knock, servers=self.servers, ports=ports)
+        self.assertEqual(why, '')
+        self.addCleanup(endpoint.close)
+        self.assertEqual(peer.address, ('127.0.0.1', self.host.endpoint.port))
+        self.assertEqual(self.host.guests(), 1)
+
+    def test_this_pcs_home_address(self):
+        with unittest.mock.patch.object(t.socket, 'socket') as made:
+            made.return_value.__enter__.return_value.getsockname.return_value = ('192.168.1.70', 5)
+            self.assertEqual(t.home_address(51000), ('192.168.1.70', 51000))
+            made.return_value.__enter__.return_value.getsockname.return_value = ('203.0.113.7', 5)
+            self.assertIsNone(t.home_address(51000))
+
     def test_a_strict_router_is_told_before_anyone_waits(self):
         self.stun[1].lie = 7
         endpoint, _peer, why = t.join(self.knock, servers=self.servers,
@@ -313,7 +337,7 @@ class SessionTests(unittest.TestCase):
 
     def test_a_refused_knock_and_a_host_that_never_answers(self):
         ports = (free_port(socket.SOCK_DGRAM), (free_port(), free_port()))
-        _e, _p, why = t.join(lambda port, key: {'ok': False, 'error': 'this host has no tunnel'}, servers=self.servers, ports=ports)
+        _e, _p, why = t.join(lambda port, key, lan: {'ok': False, 'error': 'this host has no tunnel'}, servers=self.servers, ports=ports)
         self.assertEqual(why, 'this host has no tunnel')
         dead = free_port(socket.SOCK_DGRAM)
         old, t.PUNCH_FOR_S = t.PUNCH_FOR_S, 0.6
@@ -321,13 +345,124 @@ class SessionTests(unittest.TestCase):
         connect = t.Endpoint.connect
         t.Endpoint.connect = lambda self, token, candidates, wait=0.6: connect(self, token, candidates, wait)
         self.addCleanup(setattr, t.Endpoint, 'connect', connect)
-        _e, _p, why = t.join(lambda port, key: {'ok': True, 'address': '127.0.0.1', 'port': dead}, servers=self.servers, ports=ports)
+        _e, _p, why = t.join(lambda port, key, lan: {'ok': True, 'address': '127.0.0.1', 'port': dead}, servers=self.servers, ports=ports)
         self.assertEqual(why, t.JOIN_FAILED['no_path'])
 
     def test_no_stun_answer(self):
         _e, _p, why = t.join(self.knock, servers=[('127.0.0.1', free_port(socket.SOCK_DGRAM))],
                              ports=(free_port(socket.SOCK_DGRAM), (free_port(), free_port())))
         self.assertEqual(why, t.JOIN_FAILED['unknown'])
+
+
+class LauncherGlueTests(unittest.TestCase):
+    """guest_settings and host_listing: what PLAY and the listing call."""
+
+    class Worlds:
+        def __init__(self, reach=False):
+            self.reach, self.knocks, self.listed = reach, [], []
+        def reachable(self, address, port):
+            return self.reach
+        def directory_url(self, settings):
+            return settings.get('directory', 'http://d')
+        def knock(self, url, world, port, key, lan=None):
+            self.lan = lan
+            self.knocks.append((url, world, port, key))
+            return {'ok': True, 'address': '8.8.4.4', 'port': 40001}
+
+    SETTINGS = {'server_type': 'local', 'host_ip': '8.8.4.4', 'via_world': 'a' * 16, 'via_address': '8.8.4.4'}
+
+    def setUp(self):
+        self.addCleanup(t.close_guest)
+
+    def test_no_tunnel_when_none_is_asked_or_the_host_answers(self):
+        worlds = self.Worlds()
+        for settings in (dict(self.SETTINGS, via_world=''), dict(self.SETTINGS, host_ip='8.8.4.5'),
+                         dict(self.SETTINGS, server_type='global')):
+            self.assertIs(t.guest_settings(settings, worlds, joins=self.fail), settings)
+        self.assertIs(t.guest_settings(self.SETTINGS, self.Worlds(reach=True), joins=self.fail), self.SETTINGS)
+
+    def test_a_tunnel_is_opened_and_the_game_is_pointed_at_this_pc(self):
+        worlds, made = self.Worlds(), []
+
+        class End:
+            closed = False
+            def close(self): self.closed = True
+
+        def joins(knock, said):
+            made.append(End())
+            self.assertEqual(knock(50123, 'cd' * 16, ('192.168.1.70', 51000))['port'], 40001)
+            return made[-1], object(), ''
+        played = t.guest_settings(self.SETTINGS, worlds, joins=joins)
+        self.assertEqual(played, dict(self.SETTINGS, via_tunnel='127.0.0.1'))
+        self.assertEqual(worlds.knocks, [('http://d', 'a' * 16, 50123, 'cd' * 16)])
+        t.guest_settings(self.SETTINGS, worlds, joins=joins)
+        self.assertTrue(made[0].closed, 'another PLAY ends the tunnel before')
+        t.close_guest()
+        self.assertTrue(made[1].closed)
+
+    def test_no_tunnel_says_why(self):
+        with self.assertRaises(RuntimeError) as failed:
+            t.guest_settings(self.SETTINGS, self.Worlds(), joins=lambda knock, said: (None, None, t.JOIN_FAILED['strict']))
+        self.assertIn('strict NAT', str(failed.exception))
+        with self.assertRaises(RuntimeError) as failed:
+            t.guest_settings(self.SETTINGS, self.Worlds(), joins=lambda knock, said: (None, None, '[Errno 98] Address already in use'))
+        self.assertEqual(str(failed.exception), t.PORTS_TAKEN)
+
+    def test_the_game_goes_to_this_pcs_end_and_keeps_the_hosts_id_and_key(self):
+        import tempfile
+        import bbport_coop as c
+        with tempfile.TemporaryDirectory() as folder:
+            settings = dict(c.DEFAULTS, **self.SETTINGS, via_tunnel='127.0.0.1', game='x', prepared='p',
+                            account='Hunter01', password='s' * 16)
+            with unittest.mock.patch.object(c, 'needs_prepare', return_value=False), \
+                    unittest.mock.patch.object(c, 'copy_events'), \
+                    unittest.mock.patch.object(c, 'resolve_host', side_effect=AssertionError('not asked')):
+                played, _root, _note = c.launch_settings(folder, settings)
+            self.assertEqual((played['host_ip'], played['server']), ('127.0.0.1', '8.8.4.4'))
+            self.assertIn('http://127.0.0.1:20443', (Path(folder) / 'user' / 'host_overrides.custom.json').read_text())
+
+    def test_a_listed_host_opens_its_tunnel_and_line_and_ends_them(self):
+        stun = [StunStandIn(), StunStandIn()]
+        for one in stun:
+            self.addCleanup(one.sock.close)
+        old, t.STUN_SERVERS = t.STUN_SERVERS, tuple(one.address for one in stun)
+        self.addCleanup(setattr, t, 'STUN_SERVERS', old)
+        on = {'still': True}
+        made = {}
+
+        class Announcer:
+            def __init__(self): self.once_calls = 0
+            def alive(self): return on['still']
+            def once(self): self.once_calls += 1
+
+        class Line:
+            def __init__(self, url, world, token, still, knocked, said=None): made.update(line=self, args=(url, world, token), knocked=knocked); self.stopped = False
+            def start(self): return self
+            def stop(self): self.stopped = True
+
+        class Worlds:
+            HostLine = Line
+            @staticmethod
+            def directory_url(settings): return 'http://d'
+            @staticmethod
+            def list_world(settings, release, still, said, save, tunnel=None):
+                settings.update(world_id='a' * 16, world_token='1' * 32)
+                made['tunnel'] = tunnel
+                return Announcer()
+        settings = {'tunnel': '1'}
+        announcer, host = t.host_listing(settings, Worlds, '1.5.0', lambda: on['still'])
+        self.assertEqual(made['tunnel'](), host.endpoint.port)
+        self.assertEqual(made['args'], ('http://d', 'a' * 16, '1' * 32))
+        self.assertEqual(made['knocked'], host.knocked)
+        on['still'] = False
+        deadline = time.time() + 4
+        while not made['line'].stopped and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(made['line'].stopped)
+        self.assertFalse(host.endpoint.running)
+        _announcer, none = t.host_listing({'tunnel': '0'}, Worlds, '1.5.0', lambda: False)
+        self.assertIsNone(none)
+        self.assertIsNone(made['tunnel'])
 
 
 if __name__ == '__main__':

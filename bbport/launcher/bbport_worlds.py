@@ -128,11 +128,14 @@ def announce(url, world_id, token, name, release, opener=None, tunnel=0):
     return _call(url + '/announce', payload, opener)
 
 
-def knock(url, world_id, port, key, opener=None):
+def knock(url, world_id, port, key, opener=None, lan=None):
     """1.5.0.5.4, a guest: asks a listed host to punch towards this PC's tunnel socket (its outside
     `port`; `key` is 32 hex digits both sides then send each other). Returns {'ok': True, 'address',
     'port'}: where to punch, or {'ok': False, 'error'}. Raises OSError/ValueError as announce does."""
-    answer = _call(url + '/knock', {'id': world_id, 'port': int(port), 'key': key}, opener)
+    payload = {'id': world_id, 'port': int(port), 'key': key}
+    if lan:   # (this PC's home-network address, the socket's port): used when the host is behind the same router
+        payload.update(lan=lan[0], lan_port=int(lan[1]))
+    answer = _call(url + '/knock', payload, opener)
     if answer.get('ok') and not (isinstance(answer.get('address'), str) and ADDRESS.fullmatch(answer['address'])
                                  and valid_port(answer.get('port'))):
         raise ValueError('the directory answered a knock with no address')
@@ -153,7 +156,14 @@ def clean_knock(message):
         socket.inet_aton(found['address'])
     except OSError:
         return None
-    return {'address': found['address'], 'port': found['port'], 'key': found['key']}
+    knocked = {'address': found['address'], 'port': found['port'], 'key': found['key']}
+    if isinstance(found.get('lan'), str) and ADDRESS.fullmatch(found['lan']) and valid_port(found.get('lan_port')):
+        try:
+            socket.inet_aton(found['lan'])
+            knocked.update(lan=found['lan'], lan_port=found['lan_port'])
+        except OSError:
+            pass
+    return knocked
 
 
 def withdraw(url, world_id, token, opener=None):

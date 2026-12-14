@@ -98,3 +98,14 @@ test('the host line is for the token that listed the world', async () => {
     assert.equal(await d.owns('b'.repeat(16), TA), false);
     assert.equal(await d.owns(A, null), false);
 });
+test('a guest behind the same router hands its home address to the host only', async () => {
+    const [d] = make();
+    await put(d, { tunnel: 40001 });
+    const same = d.knock('8.8.4.4', { id: A, port: 50123, key: KEY, lan: '192.168.1.70', lan_port: 51000 });
+    assert.deepEqual(same.message.knock, { address: '8.8.4.4', port: 50123, key: KEY, lan: '192.168.1.70', lan_port: 51000 });
+    assert.equal('lan' in same, false);
+    const other = d.knock('9.9.9.9', { id: A, port: 50123, key: KEY, lan: '192.168.1.70', lan_port: 51000 });
+    assert.deepEqual(other.message.knock, { address: '9.9.9.9', port: 50123, key: KEY });
+    for (const bad of [{ lan: '8.8.8.8' }, { lan: 'x' }, { lan: 5 }, { lan_port: 80 }, { lan: '192.168.1.999' }])
+        assert.equal('lan' in d.knock('8.8.4.4', { id: A, port: 50123, key: KEY, lan: '192.168.1.70', lan_port: 51000, ...bad }).message.knock, false);
+});
