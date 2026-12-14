@@ -38,7 +38,7 @@ class Coop:
 class Worlds:
     """bbport_worlds as the keeper uses it: two listed worlds, one reachable straight, one by tunnel."""
     def __init__(self):
-        self.reach, self.knocks, self.count, self.fail = {'8.8.4.4': True}, [], None, False
+        self.reach, self.knocks, self.count, self.fail, self.logged = {'8.8.4.4': True}, [], None, False, None
         self.list = [{'id': 'a' * 16, 'name': 'Direct', 'address': '8.8.4.4', 'release': '1.5.0', 'age': 1, 'players': 2},
                      {'id': 'b' * 16, 'name': 'Tunnel', 'address': '8.8.4.5', 'release': '1.5.0', 'age': 2, 'tunnel': 40001},
                      {'id': 'c' * 16, 'name': 'Closed', 'address': '8.8.4.6', 'release': '1.4.0', 'age': 3},
@@ -50,6 +50,7 @@ class Worlds:
         return [dict(world) for world in self.list]
     def reachable(self, address, port): return self.reach.get(address, False)
     def server_players(self): return self.count
+    def log_players(self, install): return self.logged
     def world_name(self, settings): return settings.get('world_name') or 'Hunter'
     def wants_listing(self, settings, hosts): return settings.get('list_world') == '1'
     def knock(self, url, world, port, key, lan=None):
@@ -156,6 +157,11 @@ class KeeperTests(unittest.TestCase):
         self.assertEqual(self.tunnel.listings[0]['players'](), 3)
         self.worlds.count = 2
         self.assertEqual(self.tunnel.listings[0]['players'](), 2)
+        # an official server (no count of its own) with its host not in the game: the server's log
+        self.worlds.count, self.worlds.logged = None, 4
+        self.assertEqual(self.tunnel.listings[0]['players'](), 3, 'the game said 3: that first')
+        keeper.game_players = None
+        self.assertEqual(self.tunnel.listings[0]['players'](), 4)
         self.assertTrue(self.reaches_the_server())
 
     def test_the_list_is_written_for_the_screen(self):

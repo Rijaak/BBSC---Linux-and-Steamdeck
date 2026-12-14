@@ -197,6 +197,26 @@ class LineTests(unittest.TestCase):
         self.assertEqual(w.clean({'id': 'a' * 16, 'name': 'Wraith', 'address': '8.8.4.4', 'players': 4})['players'], 4)
         self.assertNotIn('players', w.clean({'id': 'a' * 16, 'name': 'Wraith', 'address': '8.8.4.4', 'players': 400}))
 
+    def test_the_servers_log_counts_the_linked_games(self):
+        """An official server has no count in /status; its log has a line a linked game every 10 s."""
+        import tempfile
+        import time as clock
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertIsNone(w.log_players(folder))
+            log = Path(folder) / 'user' / 'log'
+            log.mkdir(parents=True)
+            now = clock.mktime(clock.strptime('2026-12-14 10:07:20', '%Y-%m-%d %H:%M:%S'))
+            (log / 'shadnet.txt').write_text(
+                '2026-12-14 10:05:15.594   INFO  team lobby: 7037 (Wraiith) signed in\n'
+                '2026-12-14 10:06:04.825   INFO  server link: gone01 (9.9.9.9:53419) in 0 frames/0 bytes, out 0 frames/0 bytes, 10 pings\n'
+                '2026-12-14 10:07:04.984   INFO  server link: p713a5fbeabd0b5 (9.9.9.9:53419) in 0 frames/0 bytes, out 0 frames/0 bytes, 10 pings\n'
+                '2026-12-14 10:07:05.100   INFO  server link: other02 (8.8.8.8:4000) in 12 frames/900 bytes, out 3 frames/80 bytes, 10 pings\n'
+                '2026-12-14 10:07:14.985   INFO  server link: p713a5fbeabd0b5 (9.9.9.9:53419) in 0 frames/0 bytes, out 0 frames/0 bytes, 10 pings\n'
+                '2026-12-14 10:07:15.000   INFO  server link: hello again from x9 (9.9.9.9:1), build bb-build 1\n'
+                'not a line\n', encoding='utf-8')
+            self.assertEqual(w.log_players(folder, now), 2)
+            self.assertEqual(w.log_players(folder, now + 60), 0, 'nobody for a minute')
+
     def test_the_tunnel_port_rides_the_announcement_and_the_list(self):
         sent = []
 
