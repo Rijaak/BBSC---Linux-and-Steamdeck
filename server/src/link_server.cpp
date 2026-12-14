@@ -458,6 +458,8 @@ void LinkServer::OnWorldTick() {
     QElapsedTimer busy;
     busy.start();
     Apply(m_world.Tick(QDateTime::currentMSecsSinceEpoch()));
+    if (m_shared)
+        m_shared->linkMembers.storeRelaxed(m_link.Members()); // for /status (1.5.0.5.4)
     // The Rpc tunnels' resends and keepalives.
     for (auto& [id, end] : m_rpc)
         FlushRpc(*end);

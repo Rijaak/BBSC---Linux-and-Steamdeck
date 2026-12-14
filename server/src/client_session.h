@@ -180,6 +180,9 @@ struct SharedState {
         bool used = false;
     };
     QHash<QString, Invitation> invitations;
+    // Community build 1.5.0.5.4: the games linked right now (LinkServer's world tick writes it), for
+    // the WebAPI's /status: a hosting launcher reads it to say how many hunters its listed world holds.
+    QAtomicInt linkMembers{0};
 };
 
 // Per-connection session info

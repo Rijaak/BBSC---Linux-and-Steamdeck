@@ -109,3 +109,15 @@ test('a guest behind the same router hands its home address to the host only', a
     for (const bad of [{ lan: '8.8.8.8' }, { lan: 'x' }, { lan: 5 }, { lan_port: 80 }, { lan: '192.168.1.999' }])
         assert.equal('lan' in d.knock('8.8.4.4', { id: A, port: 50123, key: KEY, lan: '192.168.1.70', lan_port: 51000, ...bad }).message.knock, false);
 });
+test('a host says how many hunters it holds; the count changes without a write', async () => {
+    const [d] = make();
+    assert.equal((await put(d, { players: 2 })).changed, true);
+    assert.equal(d.listing().worlds[0].players, 2);
+    assert.equal((await put(d, { players: 3 })).changed, undefined);
+    assert.equal(d.listing().worlds[0].players, 3);
+    assert.equal((await put(d, { players: 0 })).ok, true);
+    assert.equal(d.listing().worlds[0].players, 0);
+    await put(d);
+    assert.equal('players' in d.listing().worlds[0], false);
+    for (const bad of [-1, 100, 2.5, '2', null]) assert.equal((await put(d, { players: bad })).ok, false, String(bad));
+});

@@ -36,13 +36,21 @@ the README note.
 
 ## 1.5.0.5.4: the tunnel (a listed world is joined without the router opening ports)
 
-On top of 1.5.0.5.3 (launcher only: the game and the server are the same programs):
+On top of 1.5.0.5.3 (the game is the same program; the launcher and, by a few lines, the server changed):
 - **The tunnel** (`launcher/bbport_tunnel.py`): a host that lists its world opens one UDP socket,
   learns its outside port from STUN and lists it; a guest's Join knocks through the directory, both
   punch towards each other, and the guest's launcher carries the link (UDP 31314) and the two TCP
   ports (31315, 20443) over that path to the host's server. Host and guest both need 1.5.0.5.4.
 - **The directory** (`tools/worlds-worker/`, version 2) hands a guest's knock down the host's open
   line (a hibernating WebSocket) and keeps its list in storage. 1.5.0.5.3 launchers work with it.
+- **Hunters in each world.** The co-op server's WebAPI `/status` now also says how many games are linked
+  (`"players"`, a count and nothing else); a hosting launcher announces it and the worlds window shows
+  it. This is the one change to the server program; its link and its protocol are as in 1.5.0.
+- **The first punches are soft** (TTL 3 for 1.5 s): some home routers give an answer another outside
+  port once a stranger's packet arrived first, so a tunnel opened only when the host happened to send
+  first (found 2026-12-13 with a packet capture: host to guest came from port 55853, STUN said 47910).
+- **Home shows this build's own What's new**, and the first-run offer of the public server is off:
+  seamlesshunt.com no longer resolves.
 - **Linux: the router is asked to open the ports** (UPnP). It never was before: the search could
   not leave a Linux PC, because the PC's addresses were looked up in a way that gives only the
   loopback address there.

@@ -1746,8 +1746,9 @@ COMMUNITY_RELEASE = {
         'the official Windows build included.',
         'Join through a tunnel: a host who lists their world can be joined without opening router ports and '
         'without a VPN. Host and guest both need this build, and both launchers stay open while you play.',
-        'Worlds open now (Co-op setup, Local): see the worlds people are hosting and join one, or list your own. '
-        'Listing is off by default: it shows your world\'s name and your internet address.',
+        'Worlds open now (Co-op setup, Local): see the worlds people are hosting, how many hunters are in each, '
+        'and join one, or list your own. Listing is off by default: it shows your world\'s name and your '
+        'internet address.',
         'Host your own world from any PC or Steam Deck: the co-op server is in the package and starts with the '
         'game when this PC is the host.',
         'Host codes (YT-XXXX-XXXX): send a short code instead of an address. The launcher says whether a code '
@@ -4963,7 +4964,8 @@ class Launcher:
                      _("can't be reached from here", 'отсюда недоступен'))
             other = '' if not world['release'] or not release or world['release'] == release else \
                 '   ·   ' + _('another release ({})', 'другая версия ({})').format(world['release'])
-            return f"  {world['name']}   ·   {where}{other}"
+            hunters = '' if world.get('players') is None else '   ·   ' + _('Hunters: {}', 'Охотники: {}').format(world['players'])
+            return f"  {world['name']}{hunters}   ·   {where}{other}"
 
         def draw():
             if not alive['on']:
@@ -5249,11 +5251,16 @@ class Launcher:
 
     # --- the public server, offered once to every player (Kaniel 2026-11-06) ----------------------
 
+    # Community build 1.5.0.5.4: the public server this offer names (seamlesshunt.com) is gone, its name
+    # no longer resolves (2026-12-13). The offer stays in the source for a community server to come.
+    PUBLIC_SERVER_OPEN = False
+
     def coop_offer_public(self):
         """Once per install: a player not on the public server is asked to make it their default. Yes picks
         Global and opens the co-op settings on its sign-in; Keep Local leaves everything as it was. Either
         answer is kept ('public_asked'), so the question never comes back; Co-op settings still switch."""
-        if (not COOP_INSTALL or self.coop.get('server_type') == 'global' or self.coop.get('public_asked') == '1'
+        if (not self.PUBLIC_SERVER_OPEN or not COOP_INSTALL or self.coop.get('server_type') == 'global'
+                or self.coop.get('public_asked') == '1'
                 or not bbport_coop.global_url(self.coop)):
             return None
         tk, px = self.tk, self.px

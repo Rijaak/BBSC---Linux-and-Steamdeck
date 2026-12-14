@@ -48,6 +48,7 @@ LINUX_KEYS = [
     'You host. The server starts with the game. Host code for friends anywhere: {}  (on your home network: {})',
     'You host. The server starts with the game. This host code works on your home network only: {}. Friends elsewhere need a VPN, or your router must open the ports (the launcher asks it when the server starts).',
     'can be joined through a tunnel',
+    'Hunters: {}',
 ]
 
 LINUX = {
@@ -97,6 +98,7 @@ LINUX = {
         'أنت المستضيف. يبدأ الخادم مع اللعبة. رمز المستضيف للأصدقاء في أي مكان: {}  (على شبكتك المنزلية: {})',
         'أنت المستضيف. يبدأ الخادم مع اللعبة. رمز المستضيف هذا يعمل على شبكتك المنزلية فقط: {}. الأصدقاء في أماكن أخرى يحتاجون VPN، أو أن يفتح موجّهك المنافذ (يطلب المشغّل ذلك عند بدء الخادم).',
         'يمكن الانضمام عبر نفق',
+        'الصيادون: {}',
     ],
     'es': [
         'DLSS necesita {} en {}: faltan {} (build.sh los copia cuando DLSS_SDK_ROOT está definido). Mientras tanto se usa FSR 3.1.',
@@ -144,6 +146,7 @@ LINUX = {
         'Eres el anfitrión. El servidor se inicia con el juego. Código de anfitrión para amigos en cualquier lugar: {}  (en tu red doméstica: {})',
         'Eres el anfitrión. El servidor se inicia con el juego. Este código de anfitrión solo funciona en tu red doméstica: {}. Los amigos de fuera necesitan una VPN, o que tu router abra los puertos (el launcher se lo pide al iniciar el servidor).',
         'se puede entrar por un túnel',
+        'Cazadores: {}',
     ],
     'pt': [
         'O DLSS precisa de {} em {}: faltam {} (o build.sh os copia quando DLSS_SDK_ROOT está definido). Até lá, o FSR 3.1 é usado.',
@@ -191,6 +194,7 @@ LINUX = {
         'Você é o anfitrião. O servidor inicia com o jogo. Código do anfitrião para amigos em qualquer lugar: {}  (na sua rede doméstica: {})',
         'Você é o anfitrião. O servidor inicia com o jogo. Este código do anfitrião só funciona na sua rede doméstica: {}. Amigos de fora precisam de uma VPN, ou que seu roteador abra as portas (o launcher pede isso ao iniciar o servidor).',
         'dá para entrar por um túnel',
+        'Caçadores: {}',
     ],
     'fr': [
         'DLSS a besoin de {} dans {} : {} manquant(s) (build.sh les copie quand DLSS_SDK_ROOT est défini). En attendant, FSR 3.1 est utilisé.',
@@ -238,6 +242,7 @@ LINUX = {
         'Vous êtes l’hôte. Le serveur démarre avec le jeu. Code d’hôte pour vos amis où qu’ils soient : {}  (sur votre réseau domestique : {})',
         'Vous êtes l’hôte. Le serveur démarre avec le jeu. Ce code d’hôte ne fonctionne que sur votre réseau domestique : {}. Les amis ailleurs ont besoin d’un VPN, ou que votre routeur ouvre les ports (le launcher le lui demande au démarrage du serveur).',
         'rejoignable par un tunnel',
+        'Chasseurs : {}',
     ],
     'de': [
         'DLSS braucht {} in {}: {} fehlen (build.sh kopiert sie, wenn DLSS_SDK_ROOT gesetzt ist). Bis dahin wird FSR 3.1 verwendet.',
@@ -285,6 +290,7 @@ LINUX = {
         'Du bist der Host. Der Server startet mit dem Spiel. Host-Code für Freunde überall: {}  (in deinem Heimnetz: {})',
         'Du bist der Host. Der Server startet mit dem Spiel. Dieser Host-Code funktioniert nur in deinem Heimnetz: {}. Freunde außerhalb brauchen ein VPN, oder dein Router muss die Ports öffnen (der Launcher bittet ihn beim Serverstart darum).',
         'Beitritt über einen Tunnel möglich',
+        'Jäger: {}',
     ],
     'it': [
         'DLSS richiede {} in {}: mancano {} (build.sh li copia quando DLSS_SDK_ROOT è impostato). Nel frattempo si usa FSR 3.1.',
@@ -332,6 +338,7 @@ LINUX = {
         'Sei l’host. Il server si avvia con il gioco. Codice host per gli amici ovunque: {}  (sulla tua rete domestica: {})',
         'Sei l’host. Il server si avvia con il gioco. Questo codice host funziona solo sulla tua rete domestica: {}. Gli amici altrove hanno bisogno di una VPN, oppure il tuo router deve aprire le porte (il launcher glielo chiede all’avvio del server).',
         'accessibile tramite un tunnel',
+        'Cacciatori: {}',
     ],
     'pl': [
         'DLSS potrzebuje {} w {}: brakuje {} (build.sh kopiuje je, gdy ustawiono DLSS_SDK_ROOT). Do tego czasu używany jest FSR 3.1.',
@@ -379,6 +386,7 @@ LINUX = {
         'Jesteś hostem. Serwer uruchamia się razem z grą. Kod hosta dla znajomych z dowolnego miejsca: {}  (w twojej sieci domowej: {})',
         'Jesteś hostem. Serwer uruchamia się razem z grą. Ten kod hosta działa tylko w twojej sieci domowej: {}. Znajomi spoza niej potrzebują VPN albo twój router musi otworzyć porty (launcher prosi go o to przy starcie serwera).',
         'można dołączyć przez tunel',
+        'Łowcy: {}',
     ],
     'tr': [
         'DLSS için {} dosyaları {} içinde gerekli: {} eksik (DLSS_SDK_ROOT ayarlıysa build.sh onları kopyalar). O zamana kadar FSR 3.1 kullanılır.',
@@ -426,6 +434,7 @@ LINUX = {
         'Ev sahibi sizsiniz. Sunucu oyunla birlikte başlar. Her yerdeki arkadaşlar için ev sahibi kodu: {}  (ev ağınızda: {})',
         "Ev sahibi sizsiniz. Sunucu oyunla birlikte başlar. Bu ev sahibi kodu yalnızca ev ağınızda çalışır: {}. Başka yerdeki arkadaşların VPN'e ihtiyacı var ya da yönlendiricinizin bağlantı noktalarını açması gerekir (başlatıcı, sunucu başlarken bunu ister).",
         'tünel üzerinden katılınabilir',
+        'Avcılar: {}',
     ],
     'zh': [
         'DLSS 需要 {}（位于 {}）：缺少 {}（设置了 DLSS_SDK_ROOT 时，build.sh 会复制它们）。在此之前使用 FSR 3.1。',
@@ -473,6 +482,7 @@ LINUX = {
         '你是主机。服务器随游戏启动。给任何地方朋友的主机代码：{}  （家庭网络内：{}）',
         '你是主机。服务器随游戏启动。此主机代码仅在你的家庭网络内有效：{}。其他地方的朋友需要 VPN，或者你的路由器必须开放端口（启动服务器时启动器会请求它）。',
         '可通过隧道加入',
+        '猎人：{}',
     ],
     'ja': [
         'DLSS には {} が必要です（場所：{}）：{} が見つかりません（DLSS_SDK_ROOT を設定すると build.sh がコピーします）。それまでは FSR 3.1 を使います。',
@@ -520,6 +530,7 @@ LINUX = {
         'あなたがホストです。サーバーはゲームと一緒に起動します。どこにいるフレンドにも使えるホストコード：{}  （ホームネットワーク内：{}）',
         'あなたがホストです。サーバーはゲームと一緒に起動します。このホストコードはホームネットワーク内でのみ使えます：{}。ほかの場所のフレンドには VPN が必要か、ルーターがポートを開く必要があります（サーバー起動時にランチャーが依頼します）。',
         'トンネル経由で参加できます',
+        '狩人: {}',
     ],
     'ko': [
         'DLSS에는 {}가 필요합니다(위치: {}): {} 없음(DLSS_SDK_ROOT를 설정하면 build.sh가 복사합니다). 그때까지는 FSR 3.1을 사용합니다.',
@@ -567,6 +578,7 @@ LINUX = {
         '당신이 호스트입니다. 서버는 게임과 함께 시작됩니다. 어디서든 쓸 수 있는 친구용 호스트 코드: {}  (홈 네트워크: {})',
         '당신이 호스트입니다. 서버는 게임과 함께 시작됩니다. 이 호스트 코드는 홈 네트워크에서만 작동합니다: {}. 다른 곳의 친구는 VPN이 필요하거나 공유기가 포트를 열어야 합니다(서버 시작 시 런처가 요청합니다).',
         '터널을 통해 참가할 수 있음',
+        '사냥꾼: {}',
     ],
     'th': [
         'DLSS ต้องใช้ {} ใน {}: ขาด {} (build.sh จะคัดลอกให้เมื่อตั้งค่า DLSS_SDK_ROOT) ระหว่างนี้จะใช้ FSR 3.1',
@@ -614,5 +626,6 @@ LINUX = {
         'คุณเป็นโฮสต์ เซิร์ฟเวอร์จะเริ่มพร้อมกับเกม รหัสโฮสต์สำหรับเพื่อนทุกที่: {}  (ในเครือข่ายบ้านของคุณ: {})',
         'คุณเป็นโฮสต์ เซิร์ฟเวอร์จะเริ่มพร้อมกับเกม รหัสโฮสต์นี้ใช้ได้เฉพาะในเครือข่ายบ้านของคุณ: {} เพื่อนที่อยู่ที่อื่นต้องใช้ VPN หรือเราเตอร์ของคุณต้องเปิดพอร์ต (ตัวเปิดเกมจะขอเมื่อเซิร์ฟเวอร์เริ่ม)',
         'เข้าร่วมผ่านอุโมงค์ได้',
+        'นักล่า: {}',
     ],
 }

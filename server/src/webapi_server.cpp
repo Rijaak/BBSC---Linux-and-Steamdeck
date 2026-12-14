@@ -55,10 +55,12 @@ bool WebApiServer::Start(ConfigManager* config, const QString& dbPath, SharedSta
 }
 
 void WebApiServer::RegisterRoutes() {
-    m_http->route("/status", [](const QHttpServerRequest&) {
+    m_http->route("/status", [this](const QHttpServerRequest&) {
         QJsonObject body;
         body.insert("ok", true);
         body.insert("service", "shadnet-webapi");
+        // Community build 1.5.0.5.4: how many games are linked now (a count, nothing about them).
+        body.insert("players", m_shared ? m_shared->linkMembers.loadRelaxed() : 0);
         return QHttpServerResponse{"application/json",
                                    QJsonDocument(body).toJson(QJsonDocument::Compact),
                                    QHttpServerResponse::StatusCode::Ok};
