@@ -961,7 +961,32 @@ static_assert(BBCOOP_TEAM_WORLD == bbcoop::TeamRequest::WORLD &&
 static_assert(BBCOOP_JOIN_INVITE_ONLY == bbcoop::Team::INVITE_ONLY &&
               BBCOOP_JOIN_ASK == bbcoop::Team::ASK && BBCOOP_JOIN_OPEN == bbcoop::Team::OPEN);
 
+namespace {
+// The game reads these from its environment each time it signs in (the launcher set them at the
+// start): after a switch of worlds a later sign-in must find the new world's, not the first one's.
+void SetEnv(const char* name, const char* value) {
+#ifdef _WIN32
+    _putenv_s(name, value ? value : "");
+#else
+    if (value && value[0]) {
+        setenv(name, value, 1);
+    } else {
+        unsetenv(name);
+    }
+#endif
+}
+} // namespace
+
 extern "C" int bbcoop_server_switch(const char* id, const char* secret, const char* key) {
+    // shadNet's sign-in is carried by the link: when the link starts over that connection ends and
+    // the game signs in again by itself (NpHandler's reconnect), which configures the link once more
+    // from the settings. So the settings change first: the server's key ("" = the first one offered,
+    // as at a first start with a server never seen), and the id when this server has its own.
+    SetEnv("BB_SHADNET_SERVER_KEY", key);
+    if (id && id[0]) {
+        SetEnv("BB_SHADNET_NPID", id);
+        SetEnv("BB_SHADNET_PASSWORD", secret);
+    }
     return Libraries::Net::SwitchServerLink(id ? id : "", secret ? secret : "", key ? key : "") ? 1 : 0;
 }
 
