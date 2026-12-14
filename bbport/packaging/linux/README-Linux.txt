@@ -118,6 +118,16 @@ WORLDS OPEN NOW (new in 1.5.0.5.3)
   or through its tunnel (below).
   The list is kept by the community's directory; "Worlds list address" can name another one.
 
+WORLDS IN THE GAME (new in 1.5.0.5.4)
+  After Continue, the team screen has a Worlds button (beside Friends). It lists the worlds open
+  now with the hunters in each and whether you can get in. Cross joins the one you picked, Square
+  refreshes, Triangle lists or unlists your own world, Circle goes back; the top row hosts your own
+  world on this PC. The game does not restart: the launcher, which stays open in the background,
+  sends the game on to the world you chose.
+  A world is changed from this screen on the title only, not during a hunt.
+  To have the game talk straight to its server as before: "board": "0" in user/coop.json (the
+  Worlds button is then gone).
+
 THE TUNNEL (new in 1.5.0.5.4)
   A listed world can be joined without the host's router opening any port. The host's launcher and
   the guest's each open one connection, learn how it looks from the internet, and send to each

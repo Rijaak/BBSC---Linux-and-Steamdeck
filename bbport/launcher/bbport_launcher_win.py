@@ -1745,6 +1745,9 @@ COMMUNITY_RELEASE = {
     'notes': [
         'Community build for Windows, Linux and Steam Deck. It plays with everyone on Yharnam Together 1.5.0, '
         'the official Windows build included.',
+        'Worlds in the game: the team screen (after Continue) has a Worlds button. See the worlds open now and '
+        'the hunters in each, join one or host your own, with a controller and without going back to the '
+        'launcher. The launcher stays open in the background and does the connecting.',
         'Join through a tunnel: a host who lists their world can be joined without opening router ports and '
         'without a VPN. Host and guest both need this build, and both launchers stay open while you play.',
         'Worlds open now (Co-op setup, Local): see the worlds people are hosting, how many hunters are in each, '
