@@ -4216,6 +4216,7 @@ std::string worlds_error;
 std::string applied; // the world the game's link is with; "": not known yet (the one it started with)
 bool applied_known = false;
 int asked = 0;       // the last ask's number
+double asked_at = -1.0;
 double polled = -1.0, players_said_at = -1.0;
 int players_said = -1;
 
@@ -4284,12 +4285,19 @@ int Players() {
     return probe.player_count + (probe.in_team ? std::max(1, probe.member_count) : 1);
 }
 
+/// An ask the keeper has not answered yet (it looks a few times a second; given up on after a while,
+/// so a keeper that is gone never holds the page).
+bool Pending() {
+    return state.present && state.seq < asked && ImGui::GetTime() - asked_at < 20.0;
+}
+
 void Ask(const char* what, const std::string& id = {}, int on = -1) {
     const std::string path = Path("coop-ask.txt");
     if (path.empty()) {
         return;
     }
     asked = std::max(asked, state.seq) + 1;
+    asked_at = ImGui::GetTime();
     std::string text = "seq=" + std::to_string(asked) + "\nask=" + what + "\n";
     if (!id.empty()) {
         text += "id=" + id + "\n";
@@ -4396,7 +4404,7 @@ void Poll() {
         }
     }
     // A host's count for the list, when it changed (the keeper passes it on with its next announcement).
-    if (state.hosting && now - players_said_at > 10.0) {
+    if (state.hosting && !state.busy && !Pending() && now - players_said_at > 10.0) {
         if (const int players = Players(); players >= 0 && players != players_said) {
             Ask("players");
         }
@@ -4409,6 +4417,7 @@ struct HostsPage {
     int row = 0; // 0: this PC's own world, 1..: Board::worlds[row - 1]
     int top = 0;
     std::string joining; // the world asked for, until the keeper answered
+    int joining_seq = 0; // that ask's number: the answer is the state that carries it
     double asked_at = 0.0; // when the list was last asked for: again every so often while the page is open
 };
 HostsPage hosts;
@@ -4445,7 +4454,10 @@ void DrawHosts(ImDrawList* draw, ImVec2 win, ImVec2 size) {
                   ImGui::IsKeyPressed(ImGuiKey_Space, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false);
     bool refresh = ImGui::IsKeyPressed(ImGuiKey_R, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false);
     bool list = ImGui::IsKeyPressed(ImGuiKey_L, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false);
-    if (!state.busy && !hosts.joining.empty()) {
+    // Only the state that answers the join itself: the one before it is not busy either, and reading
+    // that one as the answer is why the page stayed open (Wraith 2026-12-14, second play).
+    const bool pending = Board::Pending();
+    if (!state.busy && !hosts.joining.empty() && (state.seq >= hosts.joining_seq || !pending)) {
         // Answered. Joined (the world asked for is the one the game is with now): back to the team
         // screen, which is that world's from here on (Wraith 2026-12-14: "it just marks it chosen").
         // Not joined: the line under the title says why, and the page stays.
@@ -4523,7 +4535,7 @@ void DrawHosts(ImDrawList* draw, ImVec2 win, ImVec2 size) {
         const std::string name = w ? w->name : T("Host my own world", "Свой мир на этом ПК");
         draw->AddText(ImVec2(tx, at.y + S(10.0f)), closed ? Dim(0.6f) : focused ? Bright() : Plain(),
                       Fit(name.c_str(), tw - S(240.0f)).c_str());
-        const bool waiting = state.busy && (w ? hosts.joining == w->id : hosts.joining == "own");
+        const bool waiting = (state.busy || pending) && (w ? hosts.joining == w->id : hosts.joining == "own");
         if (current || waiting) {
             const char* mark = waiting ? T("Joining...", "Вход...") : w ? T("Chosen", "Выбран") : T("Hosting", "Вы хост");
             const ImVec2 ms = ImGui::CalcTextSize(mark);
@@ -4579,29 +4591,33 @@ void DrawHosts(ImDrawList* draw, ImVec2 win, ImVec2 size) {
     const Keys::Hint keys[] = {{"Dpad", "Arrows", T("Move", "Выбор")},
                                {"Cross", "Enter", T("Join", "Войти")},
                                {"Square", "R", T("Refresh", "Обновить")},
+                               {"Circle", "Esc", T("Back", "Назад")},
                                {"Triangle", "L", state.listed ? T("Stop listing my world", "Убрать мой мир из списка")
-                                                              : T("List my world", "Показать мой мир")},
-                               {"Circle", "Esc", T("Back", "Назад")}};
-    Keys::Guide(draw, keys, win.x + S(36.0f), win.x + size.x - S(36.0f),
-                win.y + size.y - S(BbKeyGuide::BottomClearance));
+                                                              : T("List my world", "Показать мой мир")}};
+    // Listing is the host's: in someone else's world there is nothing of one's own to list or unlist
+    // (Wraith's photos 2026-12-14: "Stop listing my world" while in CloudTest).
+    Keys::Guide(draw, std::span<const Keys::Hint>(keys, state.hosting ? 5 : 4), win.x + S(36.0f),
+                win.x + size.x - S(36.0f), win.y + size.y - S(BbKeyGuide::BottomClearance));
     ImGui::PopFont();
 
     const Board::World* focused_world = hosts.row > 0 ? &Board::worlds[hosts.row - 1] : nullptr;
-    if (state.busy) {
-        // one thing at a time: the keeper is joining or starting a world
+    if (state.busy || pending) {
+        // one thing at a time: the keeper is joining or starting a world, or has an ask to read
     } else if (refresh || ImGui::GetTime() - hosts.asked_at > 15.0) {
         hosts.asked_at = ImGui::GetTime();
         Board::Ask("refresh");
-    } else if (list) {
+    } else if (list && state.hosting) {
         Board::Ask("list", {}, state.listed ? 0 : 1);
     } else if (choose && focused_world) {
         if (focused_world->reach != "no" && !(state.kind == "world" && state.id == focused_world->id)) {
             hosts.joining = focused_world->id;
             Board::Ask("join", focused_world->id);
+            hosts.joining_seq = Board::asked;
         }
     } else if (choose && !state.hosting) {
         hosts.joining = "own";
         Board::Ask("host");
+        hosts.joining_seq = Board::asked;
     }
     if (back) {
         hosts.open = false;

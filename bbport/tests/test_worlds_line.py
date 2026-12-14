@@ -197,6 +197,40 @@ class LineTests(unittest.TestCase):
         self.assertEqual(w.clean({'id': 'a' * 16, 'name': 'Wraith', 'address': '8.8.4.4', 'players': 4})['players'], 4)
         self.assertNotIn('players', w.clean({'id': 'a' * 16, 'name': 'Wraith', 'address': '8.8.4.4', 'players': 400}))
 
+    def test_a_changed_count_is_announced_soon(self):
+        """A hunter who came or left is on the list within seconds, not at the next minute."""
+        import time as clock
+        sent = []
+
+        class Answer:
+            def read(self, n=-1): return json.dumps({'ok': True, 'address': '8.8.4.4'}).encode()
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def opener(request, timeout=0):
+            if request.data:
+                sent.append(json.loads(request.data))
+            return Answer()
+        count = {'now': 0}
+        old = w.COUNT_LOOK, w.COUNT_GAP
+        w.COUNT_LOOK, w.COUNT_GAP = 0.1, 0.2
+        try:
+            announcer = w.Announcer('http://d', 'a' * 16, '1' * 32, 'Wraith', '1.5.0', lambda: True, opener=opener,
+                                    players=lambda: count['now'], every=60)
+            announcer.start()
+            until = clock.time() + 5
+            while not sent and clock.time() < until:
+                clock.sleep(0.05)
+            count['now'] = 1
+            until = clock.time() + 8
+            while not any(one.get('players') == 1 for one in sent) and clock.time() < until:
+                clock.sleep(0.1)
+            announcer.stop()
+        finally:
+            w.COUNT_LOOK, w.COUNT_GAP = old
+        self.assertEqual(sent[0].get('players'), 0)
+        self.assertTrue(any(one.get('players') == 1 for one in sent))
+
     def test_the_servers_log_counts_the_linked_games(self):
         """An official server has no count in /status; its log has a line a linked game every 10 s."""
         import tempfile

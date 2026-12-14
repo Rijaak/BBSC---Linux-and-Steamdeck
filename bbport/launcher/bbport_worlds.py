@@ -31,6 +31,8 @@ import urllib.error
 import urllib.request
 
 ANNOUNCE_EVERY = 60      # seconds between a listed host's announcements
+COUNT_LOOK = 3           # seconds between looks at the hunter count while waiting
+COUNT_GAP = 5            # the soonest a changed count is announced after the last announcement
 EXPIRES = 150            # the directory drops an entry this long after its last one
 TIMEOUT = 6.0
 PROBE_TIMEOUT = 1.5
@@ -317,13 +319,15 @@ class Announcer:
         self.address = ''
         self._stop = threading.Event()
         self._last = None
+        self._told = None    # the hunter count last announced
         self._thread = None
 
     def once(self):
         """One announcement. Returns the state said."""
         try:
+            self._told = self.players()
             answer = announce(self.url, self.world_id, self.token, self.name, self.release, self.opener,
-                              self.tunnel(), self.players())
+                              self.tunnel(), self._told)
         except (OSError, ValueError) as error:
             state, text = 'unreachable', str(error)
         else:
@@ -342,9 +346,22 @@ class Announcer:
             self.once()
             # In short waits: a host who stops or unlists is off the list within a second, not at the
             # next announcement (found 2026-12-14: the in-game switch left the world listed a minute).
-            until = time.monotonic() + self.every
+            began = time.monotonic()
+            until, looked = began + self.every, began
             while time.monotonic() < until and not self._stop.is_set() and self.still():
                 self._stop.wait(min(1.0, max(0.0, until - time.monotonic())))
+                # A hunter came or left: the list hears it now, not at the next minute (Wraith
+                # 2026-12-14: "it took a minute to show hunters=1"). Looked at every few seconds, and
+                # never announced more often than every COUNT_GAP.
+                now = time.monotonic()
+                if now - looked >= COUNT_LOOK and now - began >= COUNT_GAP:
+                    looked = now
+                    try:
+                        changed = self.players() != self._told
+                    except Exception:  # noqa: BLE001 - a count that cannot be read changes nothing
+                        changed = False
+                    if changed:
+                        break
         withdraw(self.url, self.world_id, self.token, self.opener)
 
     def alive(self):
