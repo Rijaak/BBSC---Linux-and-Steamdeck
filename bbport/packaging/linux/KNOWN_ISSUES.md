@@ -43,7 +43,17 @@ On top of 1.5.0.5.3 (the game is the same program; the launcher and, by a few li
   ports (31315, 20443) over that path to the host's server. Host and guest both need 1.5.0.5.4.
 - **The directory** (`tools/worlds-worker/`, version 2) hands a guest's knock down the host's open
   line (a hibernating WebSocket) and keeps its list in storage. 1.5.0.5.3 launchers work with it.
-- **Hunters in each world.** The co-op server's WebAPI `/status` now also says how many games are linked
+- **Worlds in the game.** The team screen has a Worlds page (`gpu/shim/bbport_overlay.cpp`): the worlds
+  listed, the hunters in each, join, host, list. While a co-op game runs the launcher keeps a
+  switchboard (`launcher/bbport_board.py`, ports 41314/41315/41443 on this PC): the game talks to it
+  for good and it sends the game on to the world chosen, a server at an address or a tunnel. The page
+  and the launcher talk through `user/coop-ask.txt`, `coop-state.txt`, `coop-worlds.txt`. On a switch
+  the game's link starts over with the id and key for that server (`SwitchServerLink`). This changes
+  the game program (the overlay and one link function), not its protocol.
+  NOT YET PLAYED: the page's look, and a switch of worlds in a running game, are untested (the game
+  cannot be run where this was built).
+- **Hunters in each world.** A host's game also says how many hunters its lobby holds, so a Windows
+  host (whose server is the official one) is counted too. The co-op server's WebAPI `/status` now also says how many games are linked
   (`"players"`, a count and nothing else); a hosting launcher announces it and the worlds window shows
   it. This is the one change to the server program; its link and its protocol are as in 1.5.0.
 - **The first punches are soft** (TTL 3 for 1.5 s): some home routers give an answer another outside
