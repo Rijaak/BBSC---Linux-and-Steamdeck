@@ -43,6 +43,13 @@ RESEND_MOST_S = 2.0
 ALIVE_EVERY_S = 5.0
 QUIET_S = 30.0          # nothing heard for this long: the peer is gone
 PUNCH_EVERY_S = 0.2
+# The first punches die on the way (a small TTL): they open this side's own router and never reach the
+# other's. Some routers remember a packet they refused, and then give the answer another outside port
+# than the one STUN saw (found 2026-12-13 on a home gateway: whichever side's punch arrived first spoiled
+# the other's, so it worked only when the host happened to send first). After PUNCH_SOFT_S both routers
+# are open and the punches travel the whole way.
+PUNCH_SOFT_S = 1.5
+PUNCH_TTL = 3
 PUNCH_FOR_S = 12.0
 REFRESH_S = 20.0        # the host asks STUN again this often: it keeps the router's opening and notices a change
 
@@ -275,15 +282,27 @@ class Endpoint:
         self.running = True
         self.drop = None                # tests: a function(packet) -> True to lose it on the way out
         self.lock = threading.Lock()
+        self.wire = threading.Lock()    # one packet at a time: a soft punch changes the socket's TTL for its own send
+        try:
+            self.ttl = self.sock.getsockopt(socket.IPPROTO_IP, socket.IP_TTL) or 64
+        except OSError:
+            self.ttl = 64
         threading.Thread(target=self.receive, daemon=True).start()
         threading.Thread(target=self.tick, daemon=True).start()
 
     # -- the wire --
-    def send(self, packet, address):
+    def send(self, packet, address, ttl=0):
         if self.drop is not None and self.drop(packet):
             return
         try:
-            self.sock.sendto(packet, address)
+            with self.wire:
+                if ttl:
+                    self.sock.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, ttl)
+                try:
+                    self.sock.sendto(packet, address)
+                finally:
+                    if ttl:
+                        self.sock.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, self.ttl)
         except OSError:
             pass
 
@@ -438,11 +457,13 @@ class Endpoint:
         return None
 
     def punch(self, peer, candidates, lasts=PUNCH_FOR_S):
-        deadline = time.monotonic() + lasts
+        started = time.monotonic()
+        deadline = started + lasts
         hello = peer.head(HELLO) + peer.token
         while self.running and peer.alive and not peer.joined.is_set() and time.monotonic() < deadline:
+            soft = PUNCH_TTL if time.monotonic() - started < PUNCH_SOFT_S else 0
             for address in candidates:
-                self.send(hello, tuple(address))
+                self.send(hello, tuple(address), soft)
             peer.joined.wait(PUNCH_EVERY_S)
         if not peer.joined.is_set() and self.role == 'host':
             peer.close(say=False)

@@ -149,6 +149,31 @@ class StunTests(unittest.TestCase):
 
 
 class TunnelTests(unittest.TestCase):
+    def test_the_first_punches_are_soft_and_the_later_ones_travel(self):
+        """A punch that reaches the other router before that router's own side sent anything can spoil the
+        port there: for PUNCH_SOFT_S the punches carry a small TTL, and only HELLOs do."""
+        end = t.Endpoint('guest', bind=('127.0.0.1', 0))
+        self.addCleanup(end.close)
+        sent = []
+        end.send = lambda packet, address, ttl=0: sent.append((packet[0], ttl, time.monotonic()))
+        old = (t.PUNCH_SOFT_S, t.PUNCH_EVERY_S)
+        t.PUNCH_SOFT_S, t.PUNCH_EVERY_S = 0.3, 0.05
+        self.addCleanup(lambda: setattr(t, 'PUNCH_SOFT_S', old[0]) or setattr(t, 'PUNCH_EVERY_S', old[1]))
+        started = time.monotonic()
+        self.assertIsNone(end.connect(t.new_token(), [('127.0.0.1', free_port(socket.SOCK_DGRAM))], wait=0.8))
+        hellos = [(ttl, at - started) for kind, ttl, at in sent if kind == t.HELLO]
+        self.assertTrue(len(hellos) >= 6)
+        self.assertTrue(all(ttl == t.PUNCH_TTL for ttl, at in hellos if at < 0.25))
+        self.assertTrue(all(ttl == 0 for ttl, at in hellos if at > 0.4))
+        self.assertTrue(any(ttl == 0 for ttl, _at in hellos))
+
+    def test_a_soft_packet_leaves_the_sockets_ttl_as_it_was(self):
+        end = t.Endpoint('guest', bind=('127.0.0.1', 0))
+        self.addCleanup(end.close)
+        end.send(b'\x86abcd', ('127.0.0.1', free_port(socket.SOCK_DGRAM)), 3)
+        self.assertEqual(end.sock.getsockopt(socket.IPPROTO_IP, socket.IP_TTL), end.ttl)
+        self.assertGreater(end.ttl, 3)
+
     def test_a_wrong_token_never_joins(self):
         rig = Rig(self)
         guest = t.Endpoint('guest', bind=('127.0.0.1', 0))

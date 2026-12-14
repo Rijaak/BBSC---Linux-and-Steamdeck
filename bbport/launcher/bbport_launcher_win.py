@@ -1736,6 +1736,41 @@ def cached_news():
 PATCH_NOTES_FILE = 'patch-notes.json'
 
 
+# The community build's own notes (Wraith 2026-12-13: Home showed the official team's "What's new in
+# v1.5.0" for good, whatever this build had become). Everything that changed since official 1.5.0, as one
+# release at the top; the official releases follow under Earlier releases. Written with each build.
+COMMUNITY_RELEASE = {
+    'version': '1.5.0.5.4', 'date': 'Dec 13, 2026',
+    'notes': [
+        'Community build for Windows, Linux and Steam Deck. It plays with everyone on Yharnam Together 1.5.0, '
+        'the official Windows build included.',
+        'Join through a tunnel: a host who lists their world can be joined without opening router ports and '
+        'without a VPN. Host and guest both need this build, and both launchers stay open while you play.',
+        'Worlds open now (Co-op setup, Local): see the worlds people are hosting and join one, or list your own. '
+        'Listing is off by default: it shows your world\'s name and your internet address.',
+        'Host your own world from any PC or Steam Deck: the co-op server is in the package and starts with the '
+        'game when this PC is the host.',
+        'Host codes (YT-XXXX-XXXX): send a short code instead of an address. The launcher says whether a code '
+        'works anywhere, on your VPN, or on your home network only.',
+        'On Linux and Steam Deck the launcher now asks the router to open the co-op ports. It never could before.',
+        'One game at a time: a second copy started from the same folder is refused, instead of knocking both '
+        'off the co-op server.',
+        'Quit Game can close the game (off by default; the port\'s menu, L3+R3): for handhelds and streaming, '
+        'where the title screen has no way out.',
+        'Fixes from official 1.5.1 that work beside 1.5.0 players: the guest stuck on "loading", a guest\'s own '
+        'progress kept, crash fixes, boss tempo, the travel lock, waking in the Hunter\'s Dream after a host\'s '
+        'world ahead of yours.',
+        'Texture memory follows the graphics card\'s live budget on desktop cards.',
+    ],
+    'known': [
+        'A router that gives every destination another port (many phone hotspots) cannot be tunnelled: the '
+        'launcher says so, and a VPN works there.',
+        'As a guest, enemies may refuse to die for up to a minute when the session drops and rejoins. Cause '
+        'not found yet.',
+    ],
+}
+
+
 def valid_patch_notes(data):
     """The release_notes() entries of a list read back from the cache; anything else is dropped."""
     def texts(value):
@@ -3833,7 +3868,8 @@ class Launcher:
             child.destroy()
         # The banner is the latest release's (Kaniel 2026-10-20: its notes as the release has them); the
         # website's title and intro only while they are about that release.
-        releases = getattr(self, 'patch_notes', None) or []
+        releases = [COMMUNITY_RELEASE] + [release for release in (getattr(self, 'patch_notes', None) or [])
+                                          if release['version'] != COMMUNITY_RELEASE['version']]
         latest = releases[0] if releases else None
         points, known = (latest['notes'], latest['known']) if latest else (news['notes'], [])
         if latest:
