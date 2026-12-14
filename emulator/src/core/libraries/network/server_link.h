@@ -21,6 +21,11 @@ bool ServerLinkSwitchOn();
 // BB_SHADNET_SERVER_KEY); none, or not a key: the first cookie's, kept once a welcome proves it.
 void ConfigureServerLink(u32 server_addr_nbo, u16 server_port_nbo, std::string online_id,
                          std::string secret = {}, std::string_view server_key = {});
+// Community build 1.5.0.5.4: the worlds screen chose another world. The link's address stays (the
+// launcher's switchboard on this PC sends it on); the link forgets the server it knew and says
+// hello again with this id, secret and key ("" for the id: this game's own; "" for the key: the
+// first cookie's is taken, as at a first start). False while no link is configured.
+bool SwitchServerLink(std::string online_id, std::string secret, std::string_view server_key);
 // Which game this is, for the hello: shadNet refuses a game on another build.
 void SetServerLinkBuild(std::string build);
 // The link's events ("welcome", "refused", "differs", "quiet", "back", "member-quiet",

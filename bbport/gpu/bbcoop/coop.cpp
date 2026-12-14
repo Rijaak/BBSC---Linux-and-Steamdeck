@@ -961,6 +961,10 @@ static_assert(BBCOOP_TEAM_WORLD == bbcoop::TeamRequest::WORLD &&
 static_assert(BBCOOP_JOIN_INVITE_ONLY == bbcoop::Team::INVITE_ONLY &&
               BBCOOP_JOIN_ASK == bbcoop::Team::ASK && BBCOOP_JOIN_OPEN == bbcoop::Team::OPEN);
 
+extern "C" int bbcoop_server_switch(const char* id, const char* secret, const char* key) {
+    return Libraries::Net::SwitchServerLink(id ? id : "", secret ? secret : "", key ? key : "") ? 1 : 0;
+}
+
 extern "C" void bbcoop_lobby_request(int action, const char* id) {
     // Kaniel 2026-11-11: the team screen's joining and death mode rows ("0", "1" or "2") are kept for
     // the leader's next team.

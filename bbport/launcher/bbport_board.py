@@ -17,6 +17,11 @@ programs on one PC and a file is something both can read and write on every syst
                     server key to say hello with there.
 
 Each file is written whole and put in place by a rename, so a reader never sees half of one.
+
+The game's overlay has no JSON reader, so each file has a plain twin the game uses (the JSON ones are
+for tools and tests): coop-ask.txt and coop-state.txt are `key=value` lines with the same keys (the
+world's as kind, id, name; true and false as 1 and 0), and coop-worlds.txt is `error=...` on its first
+line, then one world a line: id, name, reach, players, same_release (1/0), release, tab between them.
 """
 import json
 import os
@@ -25,6 +30,8 @@ import time
 from pathlib import Path
 
 ASK, WORLDS, STATE = 'coop-ask.json', 'coop-worlds.json', 'coop-state.json'
+ASK_TXT, WORLDS_TXT, STATE_TXT = 'coop-ask.txt', 'coop-worlds.txt', 'coop-state.txt'
+FILES = (ASK, WORLDS, STATE, ASK_TXT, WORLDS_TXT, STATE_TXT)
 POLL_S = 0.25
 WORLDS_FRESH_S = 20.0       # a list read this long ago is read again when the screen asks
 
@@ -45,6 +52,41 @@ def take(path):
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def one_line(value):
+    """A value for a `key=value` line or a tab-separated field: one line, no tabs."""
+    if isinstance(value, bool):
+        return '1' if value else '0'
+    return ' '.join(str(value).split())
+
+
+def put_text(path, lines):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + '.new')
+    temporary.write_text(''.join(line + '\n' for line in lines), encoding='utf-8')
+    os.replace(temporary, path)
+
+
+def take_ask(user):
+    """The game's ask: the plain file's when it is there (the newer of the two), else the JSON one's."""
+    try:
+        text = (Path(user) / ASK_TXT).read_text(encoding='utf-8')
+    except OSError:
+        return take(Path(user) / ASK)
+    found = dict(line.split('=', 1) for line in text.splitlines() if '=' in line)
+    try:
+        ask = {'seq': int(found['seq']), 'ask': found.get('ask', '')}
+    except (KeyError, ValueError):
+        return None
+    if 'id' in found:
+        ask['id'] = found['id']
+    if 'on' in found:
+        ask['on'] = found['on'] == '1'
+    if found.get('players', '').isdigit():
+        ask['players'] = int(found['players'])
+    return ask
 
 
 class Keeper:
@@ -72,7 +114,7 @@ class Keeper:
         self.listed_at = 0.0
         self.game_players = None    # what the game last said its server holds
         self.running = True
-        for name in (ASK, WORLDS, STATE):
+        for name in FILES:
             try:
                 (self.user / name).unlink()
             except OSError:
@@ -83,11 +125,15 @@ class Keeper:
     # -- what the files say --
     def write_state(self):
         account, secret = self.coop.player_id_for(self.settings, self.server) if self.server else ('', '')
-        put(self.user / STATE, {
+        state = {
             'seq': self.seq, 'busy': self.busy, 'status': self.status, 'world': self.world,
             'hosting': self.world['kind'] == 'own', 'listed': self.settings.get('list_world') == '1',
             'account': account, 'password': secret,
-            'key': self.coop.link_key_for(self.settings, self.server) if self.server else ''})
+            'key': self.coop.link_key_for(self.settings, self.server) if self.server else ''}
+        put(self.user / STATE, state)
+        flat = dict(state, **state['world'])
+        del flat['world']
+        put_text(self.user / STATE_TXT, [f'{key}={one_line(value)}' for key, value in flat.items()])
 
     def say(self, status, busy=False):
         self.status, self.busy = status, busy
@@ -188,15 +234,21 @@ class Keeper:
         return ''
 
     # -- the list --
+    def write_worlds(self, worlds, error=''):
+        put(self.user / WORLDS, {'at': time.time(), 'error': error, 'worlds': worlds})
+        put_text(self.user / WORLDS_TXT, [f'error={one_line(error)}'] + [
+            '\t'.join(one_line(world[key]) for key in ('id', 'name', 'reach', 'players', 'same_release', 'release'))
+            for world in worlds])
+
     def refresh(self):
         url = self.worlds.directory_url(self.settings)
         if not url:
-            put(self.user / WORLDS, {'at': time.time(), 'worlds': [], 'error': 'No worlds list is set up.'})
+            self.write_worlds([], 'No worlds list is set up.')
             return
         try:
             listed = self.worlds.worlds(url)
         except (OSError, ValueError):
-            put(self.user / WORLDS, {'at': time.time(), 'worlds': [], 'error': 'The worlds list cannot be reached right now.'})
+            self.write_worlds([], 'The worlds list cannot be reached right now.')
             return
         own = self.settings.get('world_id', '')
         listed = [world for world in listed if world['id'] != own]
@@ -211,12 +263,12 @@ class Keeper:
             thread.join(3.0)
         self.listed, self.listed_at = listed, time.monotonic()
         release = self.coop.release_version_of(self.install)
-        put(self.user / WORLDS, {'at': time.time(), 'error': '', 'worlds': [
+        self.write_worlds([
             {'id': world['id'], 'name': world['name'], 'release': world['release'],
              'same_release': not world['release'] or not release or world['release'] == release,
              'players': world.get('players', -1),
              'reach': 'direct' if reach.get(world['id']) else 'tunnel' if world.get('tunnel') else 'no'}
-            for world in listed]})
+            for world in listed])
 
     # -- the asks --
     def answer(self, ask):
@@ -248,7 +300,7 @@ class Keeper:
 
     def run(self):
         while self.running:
-            ask = take(self.user / ASK)
+            ask = take_ask(self.user)
             seq = ask.get('seq') if ask else None
             if isinstance(seq, int) and not isinstance(seq, bool) and seq != self.seq:
                 with self.lock:
@@ -264,7 +316,7 @@ class Keeper:
         self.running = False
         self.end_guest()
         self.board.close()
-        for name in (ASK, WORLDS, STATE):
+        for name in FILES:
             try:
                 (self.user / name).unlink()
             except OSError:
