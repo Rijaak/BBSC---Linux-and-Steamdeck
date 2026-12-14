@@ -124,7 +124,7 @@ class OverHttp(unittest.TestCase):
         announcer = worlds.Announcer(self.url, ID_A, TOKEN_A, 'Wraith', '1.5.0', lambda: not go.is_set(),
                                      lambda *what: said.append(what), every=0.05, opener=self.opener).start()
         for _ in range(100):
-            if worlds.worlds(self.url, self.opener):
+            if worlds.worlds(self.url, self.opener) and said:   # listed, and the announcer has said so
                 break
             threading.Event().wait(0.02)
         self.assertEqual(said, [('listed', '8.8.4.4')])      # said once, however often it renews
