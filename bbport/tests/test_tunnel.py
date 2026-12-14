@@ -1,0 +1,248 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""The tunnel (launcher/bbport_tunnel.py) on one machine: a guest endpoint and a host endpoint over
+loopback, stand-ins for the server's three ports behind the host, with packets lost on the way."""
+import hashlib
+import os
+import random
+import socket
+import struct
+import sys
+import threading
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'launcher'))
+import bbport_tunnel as t  # noqa: E402
+
+
+def free_port(kind=socket.SOCK_STREAM):
+    with socket.socket(socket.AF_INET, kind) as sock:
+        sock.bind(('127.0.0.1', 0))
+        return sock.getsockname()[1]
+
+
+class Rig:
+    """The server's stand-ins (a UDP echo that says who sent, a TCP echo, a TCP 'answer and close'), a
+    host endpoint in front of them and guest endpoints that serve the same ports on other numbers."""
+
+    def __init__(self, case):
+        self.case = case
+        self.link = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.link.bind(('127.0.0.1', 0))
+        self.echo = socket.socket(); self.echo.bind(('127.0.0.1', 0)); self.echo.listen(8)
+        self.once = socket.socket(); self.once.bind(('127.0.0.1', 0)); self.once.listen(8)
+        self.ports = (self.link.getsockname()[1], (self.echo.getsockname()[1], self.once.getsockname()[1]))
+        self.link_senders = set()
+        self.running = True
+        for work in (self.link_loop, lambda: self.tcp_loop(self.echo, self.echo_one),
+                     lambda: self.tcp_loop(self.once, self.once_one)):
+            threading.Thread(target=work, daemon=True).start()
+        self.host = t.Endpoint('host', bind=('127.0.0.1', 0), ports=self.ports)
+        self.ends = [self.host]
+        case.addCleanup(self.close)
+
+    def link_loop(self):
+        self.link.settimeout(0.3)
+        while self.running:
+            try:
+                data, sender = self.link.recvfrom(65535)
+            except OSError:
+                continue
+            self.link_senders.add(sender)
+            self.link.sendto(b'echo:' + data, sender)
+
+    def tcp_loop(self, listener, one):
+        listener.settimeout(0.3)
+        while self.running:
+            try:
+                sock, _a = listener.accept()
+            except OSError:
+                continue
+            threading.Thread(target=one, args=(sock,), daemon=True).start()
+
+    @staticmethod
+    def echo_one(sock):
+        with sock:
+            while True:
+                data = sock.recv(65536)
+                if not data:
+                    return
+                sock.sendall(data)
+
+    @staticmethod
+    def once_one(sock):
+        with sock:
+            request = sock.recv(65536)
+            sock.sendall(b'HTTP/1.0 200 OK\r\n\r\nyou said ' + request)
+
+    def guest(self):
+        """A joined guest endpoint whose local ports stand in for the game's three."""
+        guest = t.Endpoint('guest', bind=('127.0.0.1', 0), asks=self.ports[1],
+                           ports=(free_port(socket.SOCK_DGRAM), (free_port(), free_port())))
+        self.ends.append(guest)
+        token = t.new_token()
+        self.host.expect(token, [('127.0.0.1', guest.port)])
+        peer = guest.connect(token, [('127.0.0.1', self.host.port)], wait=5)
+        self.case.assertIsNotNone(peer, 'the punch over loopback')
+        guest.serve(peer)
+        return guest, peer
+
+    def close(self):
+        self.running = False
+        for end in self.ends:
+            end.close()
+        for sock in (self.link, self.echo, self.once):
+            sock.close()
+
+
+def lossy(rate, seed):
+    rng = random.Random(seed)
+    return lambda packet: packet[0] in (t.SEG, t.ACK) and rng.random() < rate
+
+
+class StunTests(unittest.TestCase):
+    def answer(self, transaction, address, port, xor=True):
+        raw = socket.inet_aton(address)
+        if xor:
+            port ^= t.STUN_COOKIE >> 16
+            raw = bytes(a ^ b for a, b in zip(raw, struct.pack('!I', t.STUN_COOKIE)))
+        value = struct.pack('!BBH4s', 0, 1, port, raw)
+        body = struct.pack('!HH', 0x0020 if xor else 0x0001, len(value)) + value
+        return struct.pack('!HHI', 0x0101, len(body), t.STUN_COOKIE) + transaction + body
+
+    def test_an_answer_is_read_both_ways(self):
+        request, transaction = t.stun_request()
+        self.assertEqual(len(request), 20)
+        self.assertEqual(t.stun_answer(self.answer(transaction, '203.0.113.7', 40001), transaction), ('203.0.113.7', 40001))
+        self.assertEqual(t.stun_answer(self.answer(transaction, '203.0.113.7', 40001, xor=False)), ('203.0.113.7', 40001))
+        self.assertIsNone(t.stun_answer(self.answer(os.urandom(12), '203.0.113.7', 40001), transaction))
+        self.assertIsNone(t.stun_answer(b'\x81' + bytes(30)))
+        self.assertTrue(t.is_stun(self.answer(transaction, '203.0.113.7', 1)))
+        self.assertFalse(t.is_stun(bytes([t.DGRAM]) + bytes(40)))
+
+    def test_the_router_kind(self):
+        self.assertEqual(t.nat_kind([('203.0.113.7', 40001), ('203.0.113.7', 40001)]), 'open')
+        self.assertEqual(t.nat_kind([('203.0.113.7', 40001), ('203.0.113.7', 40777)]), 'strict')
+        self.assertEqual(t.nat_kind([('203.0.113.7', 40001), None]), 'unknown')
+        self.assertEqual(t.nat_kind([]), 'unknown')
+
+    def test_the_socket_asks_and_hears_its_address(self):
+        server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        server.bind(('127.0.0.1', 0))
+        self.addCleanup(server.close)
+
+        def serve():
+            server.settimeout(3)
+            try:
+                data, sender = server.recvfrom(2048)
+                server.sendto(self.answer(data[8:20], '198.51.100.9', sender[1]), sender)
+            except OSError:
+                pass
+        threading.Thread(target=serve, daemon=True).start()
+        end = t.Endpoint('host', bind=('127.0.0.1', 0))
+        self.addCleanup(end.close)
+        dead = free_port(socket.SOCK_DGRAM)
+        answers = end.public_address([('127.0.0.1', server.getsockname()[1]), ('127.0.0.1', dead)], timeout=1.0)
+        self.assertEqual(answers, [('198.51.100.9', end.port), None])
+
+
+class TunnelTests(unittest.TestCase):
+    def test_a_wrong_token_never_joins(self):
+        rig = Rig(self)
+        guest = t.Endpoint('guest', bind=('127.0.0.1', 0))
+        rig.ends.append(guest)
+        rig.host.expect(t.new_token(), [('127.0.0.1', guest.port)])
+        self.assertIsNone(guest.connect(t.new_token(), [('127.0.0.1', rig.host.port)], wait=0.8))
+
+    def test_the_links_datagrams_go_both_ways_and_each_guest_is_its_own_sender(self):
+        rig = Rig(self)
+        games = []
+        for _n in range(2):
+            guest, _peer = rig.guest()
+            game = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            game.settimeout(3)
+            self.addCleanup(game.close)
+            games.append((game, guest))
+        for index, (game, guest) in enumerate(games):
+            for size in (1, 200, 1350):
+                data = bytes([index]) * size
+                game.sendto(data, ('127.0.0.1', guest.link_port))
+                self.assertEqual(game.recvfrom(65535)[0], b'echo:' + data)
+        self.assertEqual(len(rig.link_senders), 2, 'the server tells the guests apart by where they come from')
+
+    def test_a_connection_is_carried_whole_with_packets_lost(self):
+        rig = Rig(self)
+        guest, _peer = rig.guest()
+        rig.host.drop, guest.drop = lossy(0.15, 1), lossy(0.15, 2)
+        data = os.urandom(600_000)
+        game = socket.create_connection(('127.0.0.1', guest.tcp_ports[0]), timeout=30)
+        self.addCleanup(game.close)
+        got = bytearray()
+
+        def read():
+            while len(got) < len(data):
+                chunk = game.recv(65536)
+                if not chunk:
+                    break
+                got.extend(chunk)
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        game.sendall(data)
+        reader.join(60)
+        self.assertEqual(hashlib.sha256(bytes(got)).hexdigest(), hashlib.sha256(data).hexdigest())
+
+    def test_a_request_is_answered_and_closed_and_the_stream_goes(self):
+        rig = Rig(self)
+        guest, peer = rig.guest()
+        for n in range(5):
+            with socket.create_connection(('127.0.0.1', guest.tcp_ports[1]), timeout=10) as game:
+                game.sendall(b'GET /%d' % n)
+                answer = b''
+                while True:
+                    chunk = game.recv(4096)
+                    if not chunk:
+                        break
+                    answer += chunk
+            self.assertEqual(answer, b'HTTP/1.0 200 OK\r\n\r\nyou said GET /%d' % n)
+        deadline = time.time() + 5
+        while (peer.streams or any(p.streams for p in rig.host.peers.values())) and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(peer.streams, {})
+        self.assertTrue(all(not p.streams for p in rig.host.peers.values()))
+
+    def test_only_the_servers_ports_are_reached(self):
+        rig = Rig(self)
+        guest, peer = rig.guest()
+        other = socket.socket(); other.bind(('127.0.0.1', 0)); other.listen(1); other.settimeout(1)
+        self.addCleanup(other.close)
+        a, b = socket.socketpair()
+        self.addCleanup(a.close); self.addCleanup(b.close)
+        peer.open_stream(b, other.getsockname()[1])
+        with self.assertRaises(OSError):
+            other.accept()
+        a.settimeout(5)
+        self.assertEqual(a.recv(10), b'', "the game's connection ends")
+
+    def test_a_server_that_is_not_there_closes_the_games_connection(self):
+        rig = Rig(self)
+        rig.echo.close()
+        guest, _peer = rig.guest()
+        with socket.create_connection(('127.0.0.1', guest.tcp_ports[0]), timeout=10) as game:
+            game.sendall(b'hello')
+            self.assertEqual(game.recv(100), b'')
+
+    def test_leaving_is_heard(self):
+        rig = Rig(self)
+        guest, peer = rig.guest()
+        host_peer = next(iter(rig.host.peers.values()))
+        guest.close()
+        deadline = time.time() + 3
+        while host_peer.alive and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(host_peer.alive)
+        self.assertEqual(rig.host.peers, {})
+
+
+if __name__ == '__main__':
+    unittest.main()
