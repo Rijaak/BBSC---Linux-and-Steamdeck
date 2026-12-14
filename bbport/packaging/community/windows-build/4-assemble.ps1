@@ -32,7 +32,7 @@ foreach ($l in 'bbport_dlss-LICENSE.txt', 'NVIDIA-DLSS-LICENSE.txt', 'Qt-GPL-3.0
 $commit = (& C:\msys64\usr\bin\git.exe -C $src rev-parse HEAD).Trim()
 $version = @"
 Yharnam Together: Bloodborne Seamless Co-op v1.5.0 (Windows, Bloodborne PC native port)
-Community build 1.5.0.5.3 (Rijaak's Linux and Steam Deck fork, built for Windows; unofficial)
+Community build 1.5.0.5.4 (Rijaak's Linux and Steam Deck fork, built for Windows; unofficial)
 Commit: $commit
 Built: $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm')) UTC
 Game: Bloodborne 1.09 (tested with CUSA03173)
