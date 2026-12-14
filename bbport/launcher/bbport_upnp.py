@@ -54,25 +54,38 @@ def is_public(address):
 NOT_LAN = [ipaddress.IPv4Network(n) for n in ('26.0.0.0/8', '100.64.0.0/10', '169.254.0.0/16', '127.0.0.0/8')]
 
 
-def lan_addresses():
+def _ip(*arguments):
+    """Linux: the output of `ip -4 ...`, '' when it cannot be run."""
+    try:
+        return subprocess.run(['ip', '-4', *arguments], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
+def lan_addresses(ip_addr=None):
     """This PC's addresses a home router can be behind: every adapter's but the VPNs'. Radmin VPN takes
     the lowest metric and a default route of its own, so a search sent the default way leaves over the VPN
-    and no router hears it (kaniel-pc, 2026-10-21)."""
+    and no router hears it (kaniel-pc, 2026-10-21). On Linux the host's name gives 127.0.0.1 or 127.0.1.1
+    alone, so no search ever left a Linux PC or a Steam Deck (found 2026-12-13): there the adapters are
+    asked (`ip -4 -o addr show`)."""
     try:
         addresses = socket.gethostbyname_ex(socket.gethostname())[2]
     except OSError:
-        return []
+        addresses = []
+    if ip_addr is None and sys.platform != 'win32':
+        ip_addr = _ip('-o', 'addr', 'show')
+    addresses = list(addresses) + re.findall(r'\binet (\d{1,3}(?:\.\d{1,3}){3})/', ip_addr or '')
     return [a for a in dict.fromkeys(addresses)
             if not any(ipaddress.IPv4Address(a) in network for network in NOT_LAN)]
 
 
-def default_gateways(route_print=None):
+def default_gateways(route_print=None, ip_route=None, ip_addr=None):
     """(router, this PC's address towards it) of each default route but the VPNs', from Windows'
-    `route print -4 0.0.0.0` (empty elsewhere). A search sent straight to the router comes back through
+    `route print -4 0.0.0.0`, or on Linux from `ip -4 route show default` (linux_gateways). A search sent straight to the router comes back through
     Windows Firewall as the answer to it; a multicast one's answer may not."""
+    if route_print is None and (ip_route is not None or sys.platform != 'win32'):
+        return linux_gateways(ip_route, ip_addr)
     if route_print is None:
-        if sys.platform != 'win32':
-            return []
         try:
             # Bytes, read with errors replaced: the OEM code page's words cannot stop it (2026-11-05).
             route_print = subprocess.run(['route', 'print', '-4', '0.0.0.0'], capture_output=True,
@@ -85,6 +98,31 @@ def default_gateways(route_print=None):
                              route_print):
         router, address = match.groups()
         if not any(ipaddress.IPv4Address(address) in network for network in NOT_LAN) \
+                and (router, address) not in found:
+            found.append((router, address))
+    return found
+
+
+def linux_gateways(ip_route=None, ip_addr=None):
+    """default_gateways on Linux: `default via 192.168.1.1 dev wlan0 proto dhcp src 192.168.1.20 metric 600`.
+    A route without src takes the address of its adapter from `ip -4 -o addr show`."""
+    ip_route = _ip('route', 'show', 'default') if ip_route is None else ip_route
+    of_adapter = None
+    found = []
+    for line in ip_route.splitlines():
+        match = re.match(r'\s*default\s+via\s+(\d+\.\d+\.\d+\.\d+)\s+dev\s+(\S+)', line)
+        if not match:
+            continue
+        router, adapter = match.groups()
+        source = re.search(r'\bsrc\s+(\d+\.\d+\.\d+\.\d+)', line)
+        if source:
+            address = source.group(1)
+        else:
+            if of_adapter is None:
+                ip_addr = _ip('-o', 'addr', 'show') if ip_addr is None else ip_addr
+                of_adapter = dict(reversed(re.findall(r'(?m)^\d+:\s+(\S+)\s+inet (\d+\.\d+\.\d+\.\d+)/', ip_addr)))
+            address = of_adapter.get(adapter)
+        if address and not any(ipaddress.IPv4Address(address) in network for network in NOT_LAN) \
                 and (router, address) not in found:
             found.append((router, address))
     return found
