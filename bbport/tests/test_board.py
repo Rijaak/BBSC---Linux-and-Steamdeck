@@ -344,6 +344,17 @@ class PlayTests(unittest.TestCase):
         self.assertEqual(self.play(live), live)
         self.assertEqual(len(self.tunnel.fell_back), 3)
 
+    def test_what_the_game_learns_belongs_to_the_world_it_is_with(self):
+        self.assertEqual(b.server('8.8.4.4'), '8.8.4.4', 'no keeper: the host PLAY named')
+        self.play({'server_type': 'local', 'host_ip': '8.8.4.4'})
+        self.assertEqual(b.server('8.8.4.4'), '8.8.4.4')
+        keeper = b._now['keeper']
+        keeper.join({'id': 'a' * 16, 'name': 'Other', 'address': '8.8.4.9'})
+        self.assertEqual(keeper.server, '8.8.4.4', 'a world that cannot be reached changes nothing')
+        self.worlds.reach['8.8.4.9'] = True
+        keeper.join({'id': 'a' * 16, 'name': 'Other', 'address': '8.8.4.9'})
+        self.assertEqual(b.server('8.8.4.4'), '8.8.4.9', 'after a switch: the new world\'s host')
+
     def test_the_count_for_the_listing(self):
         self.play({'server_type': 'local', 'host_ip': '8.8.4.4'})
         self.worlds.count = 4
