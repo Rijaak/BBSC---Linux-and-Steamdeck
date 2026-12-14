@@ -238,7 +238,38 @@ class KeeperTests(unittest.TestCase):
         keeper.start()
         self.ask('refresh')
         keeper.close()
-        self.assertEqual([name for name in (b.ASK, b.WORLDS, b.STATE) if (self.user / name).exists()], [])
+        self.assertEqual([name for name in b.FILES if (self.user / name).exists()], [])
+
+    def test_the_plain_files_the_game_reads_and_writes(self):
+        """The overlay has no JSON reader: key=value lines and tab-separated worlds."""
+        self.keeper().start()
+        (self.user / b.ASK_TXT).write_text('seq=1\nask=refresh\nplayers=2\n', encoding='utf-8')
+        self.assertTrue(self.wait(lambda: (b.take(self.user / b.STATE) or {}).get('seq') == 1))
+        worlds = (self.user / b.WORLDS_TXT).read_text(encoding='utf-8').splitlines()
+        self.assertEqual(worlds[0], 'error=')
+        self.assertEqual(worlds[1].split('\t'), ['a' * 16, 'Direct', 'direct', '2', '1', '1.5.0'])
+        self.assertEqual(worlds[3].split('\t'), ['c' * 16, 'Closed', 'no', '-1', '0', '1.4.0'])
+        (self.user / b.ASK_TXT).write_text(f"seq=2\nask=join\nid={'a' * 16}\n", encoding='utf-8')
+        self.assertTrue(self.wait(lambda: (b.take(self.user / b.STATE) or {}).get('seq') == 2))
+        state = dict(line.split('=', 1) for line in (self.user / b.STATE_TXT).read_text(encoding='utf-8').splitlines())
+        self.assertEqual((state['kind'], state['id'], state['name'], state['busy'], state['hosting'], state['key']),
+                         ('world', 'a' * 16, 'Direct', '0', '0', 'ab' * 32))
+        self.assertEqual(state['account'], 'Hunter@8.8.4.4')
+        (self.user / b.ASK_TXT).write_text('seq=3\nask=list\non=1\n', encoding='utf-8')
+        self.assertTrue(self.wait(lambda: (b.take(self.user / b.STATE) or {}).get('seq') == 3))
+        self.assertEqual(self.saved[-1]['list_world'], '1')
+        for broken in ('seq=x\nask=refresh\n', 'ask=refresh\n', ''):
+            (self.user / b.ASK_TXT).write_text(broken, encoding='utf-8')
+            time.sleep(0.4)
+        self.assertEqual(b.take(self.user / b.STATE)['seq'], 3)
+
+    def wait(self, what, seconds=8.0):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if what():
+                return True
+            time.sleep(0.05)
+        return False
 
     def test_a_broken_ask_is_passed_over(self):
         self.keeper().start()

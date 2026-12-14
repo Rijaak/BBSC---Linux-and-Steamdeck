@@ -465,6 +465,10 @@ enum { BBCOOP_TEAM_CREATE = 1, BBCOOP_TEAM_INVITE = 2, BBCOOP_TEAM_ACCEPT = 3,
        BBCOOP_TEAM_RULES = 16 };
 enum { BBCOOP_JOIN_INVITE_ONLY = 0, BBCOOP_JOIN_ASK = 1, BBCOOP_JOIN_OPEN = 2 };
 void bbcoop_lobby_request(int action, const char *id);
+/* Community build 1.5.0.5.4, the worlds screen: the launcher's switchboard was sent on to another
+ * world; the game's link to its server starts over there with this id, secret and server key ("" for
+ * the id keeps the game's own, "" for the key takes the first one offered). 0 while there is no link. */
+int bbcoop_server_switch(const char *id, const char *secret, const char *key);
 /* Amanises 2026-10-25, Discord parties: friends who pressed Ask to Join on this player's Discord
  * status (`name`, `id` their Discord user), at most `most`; the answer sends them Discord's
  * invite (accept 1) or closes the request. */

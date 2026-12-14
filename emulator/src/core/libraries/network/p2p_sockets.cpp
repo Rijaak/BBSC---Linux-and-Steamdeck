@@ -503,6 +503,27 @@ public:
         }
     }
 
+    // Community build 1.5.0.5.4: another server answers at the link's address now (the launcher's
+    // switchboard was sent on to another world): the link starts over there, with the id and the
+    // key for it. An empty id keeps this game's. False while no link is configured.
+    bool SwitchLink(std::string online_id, std::string secret, std::string_view server_key) {
+        Link::ServerEndpoint server{};
+        {
+            std::lock_guard lock(link_mutex);
+            server = link_server;
+            if (online_id.empty()) {
+                online_id = link_online_id;
+                secret = link_secret;
+            }
+        }
+        if (server.addr_nbo == 0 || server.port_nbo == 0) {
+            return false;
+        }
+        LOG_INFO(Lib_Net, "Server link: another world: the link starts over");
+        ConfigureLink(server.addr_nbo, server.port_nbo, std::move(online_id), std::move(secret), server_key);
+        return true;
+    }
+
     void SetLinkBuild(std::string build) {
         std::lock_guard lock(link_mutex);
         if (Link::SaysHelloAgainForBuild(link_build, build)) {
@@ -1749,6 +1770,10 @@ void ConfigureServerLink(u32 server_addr_nbo, u16 server_port_nbo, std::string o
     }
     P2PTransport::Instance().ConfigureLink(server_addr_nbo, server_port_nbo, std::move(online_id),
                                            std::move(secret), server_key);
+}
+
+bool SwitchServerLink(std::string online_id, std::string secret, std::string_view server_key) {
+    return P2PTransport::Instance().SwitchLink(std::move(online_id), std::move(secret), server_key);
 }
 
 void SetServerLinkBuild(std::string build) {

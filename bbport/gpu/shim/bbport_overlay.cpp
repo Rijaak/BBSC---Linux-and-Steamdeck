@@ -4191,6 +4191,409 @@ void DrawWorldPicker(ImDrawList* draw, ImVec2 win, ImVec2 size) {
     }
 }
 
+/// Community build 1.5.0.5.4: the worlds open now, in the game. The launcher's board keeper
+/// (launcher/bbport_board.py) keeps the list and sends the game on to the world chosen; this page and
+/// the keeper talk through small files in the user folder (BB_USER_DIR): coop-state.txt and
+/// coop-worlds.txt are the keeper's, coop-ask.txt is this page's. No keeper (a launcher before
+/// 1.5.0.5.4, or its 'board' off): no state file, and the team screen has no Worlds button.
+namespace Board {
+struct World {
+    std::string id, name, reach, release;
+    int players = -1;
+    bool same_release = true;
+};
+struct State {
+    bool present = false, busy = false, hosting = false, listed = false;
+    int seq = 0;
+    std::string status, kind, id, name, account, password, key;
+    std::string Where() const {
+        return kind + "|" + id + "|" + name;
+    }
+};
+State state;
+std::vector<World> worlds;
+std::string worlds_error;
+std::string applied; // the world the game's link is with; "": not known yet (the one it started with)
+bool applied_known = false;
+int asked = 0;       // the last ask's number
+double polled = -1.0, players_said_at = -1.0;
+int players_said = -1;
+
+std::string Path(const char* name) {
+    const char* dir = std::getenv("BB_USER_DIR");
+    if (!dir || !dir[0]) {
+        return {};
+    }
+    std::string path(dir);
+    if (path.back() != '/' && path.back() != '\\') {
+        path += '/';
+    }
+    return path + name;
+}
+
+bool Read(const char* name, std::string& out) {
+    const std::string path = Path(name);
+    if (path.empty()) {
+        return false;
+    }
+    std::FILE* file = std::fopen(path.c_str(), "rb");
+    if (!file) {
+        return false;
+    }
+    out.clear();
+    char buffer[4096];
+    size_t got = 0;
+    while ((got = std::fread(buffer, 1, sizeof(buffer), file)) > 0 && out.size() < (1u << 20)) {
+        out.append(buffer, got);
+    }
+    std::fclose(file);
+    return true;
+}
+
+std::vector<std::string> Split(const std::string& text, char by) {
+    std::vector<std::string> parts;
+    size_t at = 0;
+    while (true) {
+        const size_t end = text.find(by, at);
+        parts.push_back(text.substr(at, end == std::string::npos ? std::string::npos : end - at));
+        if (end == std::string::npos) {
+            break;
+        }
+        at = end + 1;
+    }
+    return parts;
+}
+
+int Number(const std::string& text, int otherwise) {
+    if (text.empty()) {
+        return otherwise;
+    }
+    char* end = nullptr;
+    const long value = std::strtol(text.c_str(), &end, 10);
+    return end && *end == 0 ? static_cast<int>(value) : otherwise;
+}
+
+/// The hunters this game's server holds, as its lobby says: this one, its team and the others; -1
+/// while the server has not answered.
+int Players() {
+    // Asked afresh: the team screen's own copy is only kept while that screen is open.
+    static bbcoop_lobby probe;
+    if (!bbcoop_lobby_view(&probe) || !probe.signed_in) {
+        return -1;
+    }
+    return probe.player_count + (probe.in_team ? std::max(1, probe.member_count) : 1);
+}
+
+void Ask(const char* what, const std::string& id = {}, int on = -1) {
+    const std::string path = Path("coop-ask.txt");
+    if (path.empty()) {
+        return;
+    }
+    asked = std::max(asked, state.seq) + 1;
+    std::string text = "seq=" + std::to_string(asked) + "\nask=" + what + "\n";
+    if (!id.empty()) {
+        text += "id=" + id + "\n";
+    }
+    if (on >= 0) {
+        text += std::string("on=") + (on ? "1" : "0") + "\n";
+    }
+    if (const int players = Players(); players >= 0) {
+        text += "players=" + std::to_string(players) + "\n";
+        players_said = players;
+        players_said_at = ImGui::GetTime();
+    }
+    // Whole, then into place: the keeper never reads half an ask.
+    const std::string fresh = path + ".new";
+    if (std::FILE* file = std::fopen(fresh.c_str(), "wb")) {
+        std::fwrite(text.data(), 1, text.size(), file);
+        std::fclose(file);
+        std::remove(path.c_str()); // Windows' rename does not replace
+        std::rename(fresh.c_str(), path.c_str());
+    }
+}
+
+/// A few times a second: what the keeper says now. A world other than the one the link is with: the
+/// link starts over there (the keeper already sends this game's traffic to it).
+void Poll() {
+    const double now = ImGui::GetTime();
+    if (polled >= 0.0 && now - polled < 0.3) {
+        return;
+    }
+    polled = now;
+    std::string text;
+    State read;
+    if (Read("coop-state.txt", text)) {
+        read.present = true;
+        for (const std::string& line : Split(text, '\n')) {
+            const size_t eq = line.find('=');
+            if (eq == std::string::npos) {
+                continue;
+            }
+            const std::string key = line.substr(0, eq);
+            std::string value = line.substr(eq + 1);
+            while (!value.empty() && (value.back() == '\r' || value.back() == '\n')) {
+                value.pop_back();
+            }
+            if (key == "seq") read.seq = Number(value, 0);
+            else if (key == "busy") read.busy = value == "1";
+            else if (key == "hosting") read.hosting = value == "1";
+            else if (key == "listed") read.listed = value == "1";
+            else if (key == "status") read.status = value;
+            else if (key == "kind") read.kind = value;
+            else if (key == "id") read.id = value;
+            else if (key == "name") read.name = value;
+            else if (key == "account") read.account = value;
+            else if (key == "password") read.password = value;
+            else if (key == "key") read.key = value;
+        }
+    }
+    state = read;
+    if (!state.present) {
+        return;
+    }
+    if (Read("coop-worlds.txt", text)) {
+        std::vector<World> found;
+        std::string error;
+        bool first = true;
+        for (const std::string& line : Split(text, '\n')) {
+            if (first) {
+                first = false;
+                if (line.rfind("error=", 0) == 0) {
+                    error = line.substr(6);
+                    continue;
+                }
+            }
+            const std::vector<std::string> f = Split(line, '\t');
+            if (f.size() < 6 || f[0].empty()) {
+                continue;
+            }
+            World world;
+            world.id = f[0];
+            world.name = f[1];
+            world.reach = f[2];
+            world.players = Number(f[3], -1);
+            world.same_release = f[4] != "0";
+            world.release = f[5];
+            while (!world.release.empty() && world.release.back() == '\r') {
+                world.release.pop_back();
+            }
+            found.push_back(std::move(world));
+            if (found.size() >= 64) {
+                break;
+            }
+        }
+        worlds = std::move(found);
+        worlds_error = error;
+    }
+    if (!state.busy) {
+        const std::string where = state.Where();
+        if (!applied_known) {
+            applied_known = true; // the world this game started with: its link is with it already
+            applied = where;
+        } else if (where != applied) {
+            applied = where;
+            bbcoop_server_switch(state.account.c_str(), state.password.c_str(), state.key.c_str());
+        }
+    }
+    // A host's count for the list, when it changed (the keeper passes it on with its next announcement).
+    if (state.hosting && now - players_said_at > 10.0) {
+        if (const int players = Players(); players >= 0 && players != players_said) {
+            Ask("players");
+        }
+    }
+}
+} // namespace Board
+
+struct HostsPage {
+    bool open = false;
+    int row = 0; // 0: this PC's own world, 1..: Board::worlds[row - 1]
+    int top = 0;
+    std::string joining; // the world asked for, until the keeper answered
+};
+HostsPage hosts;
+
+void OpenHosts() {
+    hosts.open = true;
+    hosts.row = 0;
+    hosts.top = 0;
+    hosts.joining.clear();
+    Board::Ask("refresh");
+}
+
+/// The list over the whole screen, as the world picker's.
+void DrawHosts(ImDrawList* draw, ImVec2 win, ImVec2 size) {
+    const auto pressed = [](std::initializer_list<ImGuiKey> keys) {
+        for (const ImGuiKey key : keys) {
+            if (ImGui::IsKeyPressed(key, true)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const Board::State& state = Board::state;
+    const int rows = static_cast<int>(Board::worlds.size()) + 1;
+    hosts.row = std::clamp(hosts.row, 0, rows - 1);
+    if (pressed({ImGuiKey_UpArrow, ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp})) {
+        hosts.row = (hosts.row + rows - 1) % rows;
+    } else if (pressed({ImGuiKey_DownArrow, ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickDown, ImGuiKey_Tab})) {
+        hosts.row = (hosts.row + 1) % rows;
+    }
+    bool back = ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
+    bool choose = ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) ||
+                  ImGui::IsKeyPressed(ImGuiKey_Space, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false);
+    bool refresh = ImGui::IsKeyPressed(ImGuiKey_R, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false);
+    bool list = ImGui::IsKeyPressed(ImGuiKey_L, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false);
+    if (!state.busy && !hosts.joining.empty()) {
+        hosts.joining.clear(); // answered: the row says Chosen, or the line under the title why not
+    }
+
+    ImGui::PushFont(MenuArt::Font(), 40.0f);
+    const char* title = T("Worlds Open Now", "Открытые миры");
+    ImVec2 ts = ImGui::CalcTextSize(title);
+    draw->AddText(ImVec2(win.x + (size.x - ts.x) * 0.5f, win.y + S(30.0f)), Bright(), title);
+    ImGui::PopFont();
+    ImGui::PushFont(MenuArt::Font(), 20.0f);
+    // Under the title: what the keeper says (joining, or why it could not), else what the list is.
+    const bool trouble = !state.status.empty() && !state.busy;
+    const std::string about = !state.status.empty() ? state.status
+                              : !Board::worlds_error.empty() ? Board::worlds_error
+                              : std::string(T("Worlds their hosts chose to list. Each runs on its host's own PC.",
+                                              "Миры, которые хосты решили показать. Каждый работает на ПК своего хоста."));
+    const std::string about_fit = Fit(about.c_str(), size.x - S(80.0f));
+    ts = ImGui::CalcTextSize(about_fit.c_str());
+    draw->AddText(ImVec2(win.x + (size.x - ts.x) * 0.5f, win.y + S(84.0f)),
+                  trouble || (state.status.empty() && !Board::worlds_error.empty()) ? ImU32(IM_COL32(220, 150, 110, 255))
+                                                                                   : Gold(0.85f),
+                  about_fit.c_str());
+    ImGui::PopFont();
+
+    const float list_w = std::min(S(1100.0f), size.x - S(80.0f));
+    const float list_x = win.x + (size.x - list_w) * 0.5f;
+    const float list_y = win.y + S(130.0f), list_end = win.y + size.y - S(170.0f);
+    const float row_h = S(84.0f), row_gap = S(8.0f);
+    const int shown = std::max(1, static_cast<int>((list_end - list_y + row_gap) / (row_h + row_gap)));
+    if (hosts.row < hosts.top) {
+        hosts.top = hosts.row;
+    } else if (hosts.row >= hosts.top + shown) {
+        hosts.top = hosts.row - shown + 1;
+    }
+    hosts.top = std::clamp(hosts.top, 0, std::max(0, rows - shown));
+    for (int r = hosts.top; r < rows && r < hosts.top + shown; ++r) {
+        const Board::World* w = r == 0 ? nullptr : &Board::worlds[r - 1];
+        const bool current = w ? state.kind == "world" && state.id == w->id : state.hosting;
+        const bool closed = w && w->reach == "no";
+        const ImVec2 at(list_x, list_y + (r - hosts.top) * (row_h + row_gap));
+        const ImVec2 end(at.x + list_w, at.y + row_h);
+        ImGui::SetCursorScreenPos(at);
+        ImGui::PushID(r);
+        const bool clicked = ImGui::InvisibleButton("##host", ImVec2(list_w, row_h));
+        const bool hovered = ImGui::IsItemHovered();
+        ImGui::PopID();
+        if (hovered && (ImGui::GetIO().MouseDelta.x != 0.0f || ImGui::GetIO().MouseDelta.y != 0.0f)) {
+            hosts.row = r;
+        }
+        if (clicked) {
+            hosts.row = r;
+            choose = true;
+        }
+        const bool focused = hosts.row == r;
+        if (MenuArt::Nine(draw, MenuArt::Row, at, end, 12.0f, S(9.0f), closed ? 0.5f : 1.0f)) {
+            if (focused) {
+                const float in = S(2.0f);
+                draw->AddRectFilled(ImVec2(at.x + in, at.y + in), ImVec2(end.x - in, end.y - in), Gold(0.10f));
+                draw->AddRect(ImVec2(at.x + in, at.y + in), ImVec2(end.x - in, end.y - in), Gold(0.9f), 0.0f, 0,
+                              S(1.5f));
+            }
+        } else {
+            draw->AddRectFilled(at, end, focused ? Gold(0.18f) : Gold(0.05f), S(2.0f));
+            draw->AddRect(at, end, focused ? Gold(0.95f) : Gold(closed ? 0.15f : 0.45f), S(2.0f), 0, S(1.2f));
+        }
+        const float tx = at.x + S(24.0f), tw = list_w - S(48.0f);
+        ImGui::PushFont(MenuArt::Font(), 26.0f);
+        const std::string name = w ? w->name : T("Host my own world", "Свой мир на этом ПК");
+        draw->AddText(ImVec2(tx, at.y + S(10.0f)), closed ? Dim(0.6f) : focused ? Bright() : Plain(),
+                      Fit(name.c_str(), tw - S(240.0f)).c_str());
+        const bool waiting = state.busy && (w ? hosts.joining == w->id : hosts.joining == "own");
+        if (current || waiting) {
+            const char* mark = waiting ? T("Joining...", "Вход...") : w ? T("Chosen", "Выбран") : T("Hosting", "Вы хост");
+            const ImVec2 ms = ImGui::CalcTextSize(mark);
+            draw->AddText(ImVec2(end.x - S(24.0f) - ms.x, at.y + S(10.0f)), Gold(), mark);
+        }
+        ImGui::PopFont();
+        ImGui::PushFont(MenuArt::Font(), 19.0f);
+        std::string line;
+        const auto add = [&](const std::string& part) {
+            if (!part.empty()) {
+                line += (line.empty() ? "" : "   ·   ") + part;
+            }
+        };
+        if (!w) {
+            if (state.hosting) {
+                add(state.listed ? T("Listed: others see it here", "В списке: его видят другие")
+                                 : T("Not listed: only those you give your address or code find it",
+                                     "Не в списке: найдут только те, кому вы дали адрес или код"));
+            } else {
+                add(T("Starts a server on this PC; your friends join you", "Запускает сервер на этом ПК; друзья входят к вам"));
+            }
+        } else {
+            if (w->players >= 0) {
+                add(std::string(T("Hunters: ", "Охотники: ")) + std::to_string(w->players));
+            }
+            add(w->reach == "direct"   ? T("can be joined", "можно войти")
+                : w->reach == "tunnel" ? T("can be joined through a tunnel", "можно войти через туннель")
+                                       : T("can't be reached from here", "отсюда недоступен"));
+            if (!w->same_release && !w->release.empty()) {
+                add(std::string(T("another release", "другая версия")) + " (" + w->release + ")");
+            }
+        }
+        draw->AddText(ImVec2(tx, at.y + S(48.0f)), closed ? Dim(0.7f) : Plain(0.85f), Fit(line.c_str(), tw).c_str());
+        ImGui::PopFont();
+    }
+    ImGui::PushFont(MenuArt::Font(), 19.0f);
+    if (Board::worlds.empty() && Board::worlds_error.empty()) {
+        const char* none = T("No other worlds are listed right now.", "Сейчас в списке нет других миров.");
+        ts = ImGui::CalcTextSize(none);
+        draw->AddText(ImVec2(win.x + (size.x - ts.x) * 0.5f, list_y + row_h + S(28.0f)), Dim(0.8f), none);
+    }
+    if (rows > shown) {
+        const std::string where = std::to_string(hosts.row + 1) + " / " + std::to_string(rows);
+        ts = ImGui::CalcTextSize(where.c_str());
+        draw->AddText(ImVec2(list_x + list_w - ts.x, list_end + S(4.0f)), Dim(0.8f), where.c_str());
+    }
+    ImGui::PopFont();
+
+    ImGui::PushFont(MenuArt::Font(), 18.0f);
+    const Keys::Hint keys[] = {{"Dpad", "Arrows", T("Move", "Выбор")},
+                               {"Cross", "Enter", T("Join", "Войти")},
+                               {"Square", "R", T("Refresh", "Обновить")},
+                               {"Triangle", "L", state.listed ? T("Stop listing my world", "Убрать мой мир из списка")
+                                                              : T("List my world", "Показать мой мир")},
+                               {"Circle", "Esc", T("Back", "Назад")}};
+    Keys::Guide(draw, keys, win.x + S(36.0f), win.x + size.x - S(36.0f),
+                win.y + size.y - S(BbKeyGuide::BottomClearance));
+    ImGui::PopFont();
+
+    const Board::World* focused_world = hosts.row > 0 ? &Board::worlds[hosts.row - 1] : nullptr;
+    if (state.busy) {
+        // one thing at a time: the keeper is joining or starting a world
+    } else if (refresh) {
+        Board::Ask("refresh");
+    } else if (list) {
+        Board::Ask("list", {}, state.listed ? 0 : 1);
+    } else if (choose && focused_world) {
+        if (focused_world->reach != "no" && !(state.kind == "world" && state.id == focused_world->id)) {
+            hosts.joining = focused_world->id;
+            Board::Ask("join", focused_world->id);
+        }
+    } else if (choose && !state.hosting) {
+        hosts.joining = "own";
+        Board::Ask("host");
+    }
+    if (back) {
+        hosts.open = false;
+    }
+}
+
 /// Amanises 2026-10-25: the friends page, over the team screen as the world list is: a search for
 /// players by name (typed on the keyboard), the friends with their state (invite the online ones,
 /// remove), the requests waiting for an answer and the ones sent, and what the search found.
@@ -4444,7 +4847,7 @@ void Screen() {
     }
     // Kaniel 2026-10-16: opened from the game's System menu (lobby.menu), Circle or Escape closes
     // it, as the game's own pages close (the friends page takes them first: back to the team).
-    if (lobby.menu && !friends.open && !settings.open && !friends.online_typing && !duel_setup.open &&
+    if (lobby.menu && !friends.open && !settings.open && !friends.online_typing && !duel_setup.open && !hosts.open &&
         (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))) {
         bbcoop_team_menu(0);
     }
@@ -4494,6 +4897,17 @@ void Screen() {
     if (picker.open) {
         DrawWorldPicker(draw, win, size);
         focus.fresh = true; // back on the team screen: the focus goes to Begin again
+        ImGui::End();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+        return;
+    }
+    if (hosts.open && (!Board::state.present || lobby.playing)) {
+        hosts.open = false; // no keeper any more, or a hunt began
+    }
+    if (hosts.open) {
+        DrawHosts(draw, win, size);
+        focus.fresh = true;
         ImGui::End();
         ImGui::PopStyleVar();
         ImGui::PopStyleColor();
@@ -4669,6 +5083,16 @@ void Screen() {
                    ImVec2(left_x + list_w - ask_size.x - S(12.0f) - fsize.x, ask_y), fsize,
                    lobby.signed_in != 0 && asking == Ask::None, lobby.request_count > 0)) {
             OpenFriends();
+        }
+        // Community build 1.5.0.5.4: the worlds open now, left of Friends (while the launcher keeps
+        // the board, and not over a hunt: a world is changed from the title's screen).
+        if (Board::state.present) {
+            const ImVec2 wsize(S(170.0f), ask_size.y);
+            if (Button(draw, "worlds", T("Worlds", "Миры"),
+                       ImVec2(left_x + list_w - ask_size.x - S(12.0f) - fsize.x - S(12.0f) - wsize.x, ask_y), wsize,
+                       !lobby.playing && asking == Ask::None)) {
+                OpenHosts();
+            }
         }
     }
     // As many rows as fit above the world row and the buttons (5 on the old 900 px panel).
@@ -8579,6 +9003,9 @@ bool Visible() {
     }
     const bool was_team = Team::open;
     Team::open = initialized && bbcoop_team_screen() != 0 && bbcoop_lobby_view(&Team::lobby) != 0;
+    if (initialized) {
+        Team::Board::Poll(); // 1.5.0.5.4: the launcher's board keeper, a few times a second
+    }
     if (!Team::open) {
         Team::friends.open = false; // the team screen opens on the team, not where it was left
         Team::friends.online_typing = false;
