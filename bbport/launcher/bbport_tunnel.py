@@ -1,0 +1,518 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""The tunnel (1.5.0.5.4): a guest reaches a host whose router opens no ports.
+
+A guest's game talks to the host's PC only, on three ports: the link (UDP 31314), the WebAPI (TCP 31315)
+and the game's services (TCP 20443). Here both launchers open ONE UDP socket each, learn how it looks from
+the internet (STUN), tell each other through the worlds directory, and send to each other at the same
+moment: each router sees an answer to what it sent and lets it in (UDP hole punching). The guest's
+launcher then listens on its own PC for the game's three ports and carries them over that one path; the
+host's launcher hands them to the server on 127.0.0.1. Neither the game nor the server changes.
+
+What travels (one byte says what, then the connection's number, four bytes):
+  HELLO / HELLO_ACK   the punch: the 16-byte token both sides got through the directory
+  DGRAM               one datagram of the link, as it is (the link encrypts itself)
+  SEG                 a piece of one TCP connection: stream, number, kind (OPEN port / DATA / FIN), bytes
+  ACK                 stream, the next piece expected
+  ALIVE / BYE         every few seconds, and at the end
+Types start at 0x81: a STUN answer starts with 0x01 and can never be taken for one of ours.
+
+It cannot work through a router that gives every destination another outside port (symmetric NAT: many
+phone hotspots, some carrier-grade NAT): nat_kind says so before anyone waits for a punch.
+
+Standard library only.
+"""
+import os
+import select
+import socket
+import struct
+import threading
+import time
+
+LINK_PORT, WEBAPI_PORT, BACKEND_PORT = 31314, 31315, 20443
+TCP_PORTS = (WEBAPI_PORT, BACKEND_PORT)
+STUN_SERVERS = (('stun.cloudflare.com', 3478), ('stun.l.google.com', 19302), ('stun1.l.google.com', 19302))
+STUN_COOKIE = 0x2112A442
+
+HELLO, HELLO_ACK, DGRAM, SEG, ACK, ALIVE, BYE = 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87
+OPEN, DATA, FIN = 1, 2, 3
+TOKEN_BYTES = 16
+PIECE = 1100            # bytes of a TCP connection per packet: under every usual path's size with our 12 in front
+WINDOW = 64             # pieces sent and not yet acked, per stream
+RESEND_S = 0.25
+RESEND_MOST_S = 2.0
+ALIVE_EVERY_S = 5.0
+QUIET_S = 30.0          # nothing heard for this long: the peer is gone
+PUNCH_EVERY_S = 0.2
+PUNCH_FOR_S = 12.0
+REFRESH_S = 20.0        # the host asks STUN again this often: it keeps the router's opening and notices a change
+
+
+def roomy(sock):
+    """A bigger receive buffer: a burst of the game's packets is not dropped while Python is busy."""
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+    except OSError:
+        pass
+    return sock
+
+
+def new_token():
+    return os.urandom(TOKEN_BYTES)
+
+
+def connection_of(token):
+    """The four bytes every packet of a connection carries: the token's first."""
+    return token[:4]
+
+
+# --- STUN (RFC 5389): what this socket looks like from the internet ---------------------------------
+def stun_request():
+    transaction = os.urandom(12)
+    return struct.pack('!HHI', 0x0001, 0, STUN_COOKIE) + transaction, transaction
+
+
+def stun_answer(data, transaction=None):
+    """(address, port) a STUN success says, None for anything else. With a transaction, only its answer."""
+    if len(data) < 20:
+        return None
+    kind, length, cookie = struct.unpack('!HHI', data[:8])
+    if kind != 0x0101 or cookie != STUN_COOKIE or (transaction is not None and data[8:20] != transaction):
+        return None
+    body, at, plain = data[20:20 + length], 0, None
+    while at + 4 <= len(body):
+        attribute, size = struct.unpack('!HH', body[at:at + 4])
+        value = body[at + 4:at + 4 + size]
+        if attribute in (0x0020, 0x0001) and len(value) >= 8 and value[1] == 0x01:
+            port, raw = struct.unpack('!H4s', value[2:8])
+            if attribute == 0x0020:  # XOR-MAPPED-ADDRESS
+                port ^= STUN_COOKIE >> 16
+                raw = bytes(a ^ b for a, b in zip(raw, struct.pack('!I', STUN_COOKIE)))
+                return socket.inet_ntoa(raw), port
+            plain = (socket.inet_ntoa(raw), port)
+        at += 4 + size + (-size % 4)
+    return plain
+
+
+def is_stun(data):
+    return len(data) >= 20 and data[0] < 0x80 and data[4:8] == struct.pack('!I', STUN_COOKIE)
+
+
+def nat_kind(answers):
+    """What the answers of two or more STUN servers say about the router: 'open' (the same outside address
+    and port for every destination: a punch can work), 'strict' (another port per destination: it cannot),
+    'unknown' (fewer than two answered)."""
+    answers = [a for a in answers if a]
+    if len(answers) < 2:
+        return 'unknown'
+    return 'open' if len(set(answers)) == 1 else 'strict'
+
+
+# --- one TCP connection, carried in numbered pieces ---------------------------------------------------
+class Stream:
+    """One direction pair of a TCP connection over the tunnel. `out` is what this side sent and the other
+    has not acked; `held` is what arrived ahead of its turn."""
+
+    def __init__(self, peer, number, sock):
+        self.peer, self.number, self.sock = peer, number, sock
+        self.next_out = 0           # the next piece's number
+        self.out = {}               # number -> [packet, last sent, times sent]
+        self.next_in = 0
+        self.held = {}
+        self.room = threading.Condition()
+        self.closed = False         # this side's local socket is over
+        self.fin_in = False
+        self.fin_out = False
+
+    # -- this side's bytes going out --
+    def send_piece(self, kind, payload=b''):
+        with self.room:
+            while len(self.out) >= WINDOW and not self.closed and self.peer.alive and self.peer.endpoint.running:
+                self.room.wait(0.5)
+            if (self.closed and kind == DATA) or not self.peer.alive:
+                return False
+            number = self.next_out
+            self.next_out += 1
+            packet = self.peer.head(SEG) + struct.pack('!HIB', self.number, number, kind) + payload
+            self.out[number] = [packet, time.monotonic(), 1]
+        self.peer.send(packet)
+        return True
+
+    def acked(self, upto):
+        with self.room:
+            for number in [n for n in self.out if n < upto]:
+                del self.out[number]
+            self.room.notify_all()
+
+    def resend(self, now):
+        with self.room:
+            due = sorted(n for n, (_p, at, times) in self.out.items()
+                         if now - at >= min(RESEND_S * (2 ** (times - 1)), RESEND_MOST_S))[:8]
+            packets = []
+            for number in due:
+                entry = self.out[number]
+                entry[1], entry[2] = now, entry[2] + 1
+                packets.append(entry[0])
+        for packet in packets:
+            self.peer.send(packet)
+
+    def pump(self):
+        """This side's local socket -> pieces, until it ends (its own thread)."""
+        try:
+            while True:
+                data = self.sock.recv(PIECE)
+                if not data or not self.send_piece(DATA, data):
+                    break
+        except OSError:
+            pass
+        if not self.fin_out:
+            self.fin_out = True
+            self.send_piece(FIN)
+        self.done()
+
+    # -- the other side's bytes coming in --
+    def arrived(self, number, kind, payload):
+        if number >= self.next_in and len(self.held) < 4 * WINDOW:
+            self.held.setdefault(number, (kind, payload))
+        while self.next_in in self.held:
+            kind, payload = self.held.pop(self.next_in)
+            self.next_in += 1
+            if kind == DATA and not self.closed:
+                try:
+                    self.sock.sendall(payload)
+                except OSError:
+                    self.close_local()
+            elif kind == FIN:
+                self.fin_in = True
+                try:
+                    self.sock.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+        self.peer.send(self.peer.head(ACK) + struct.pack('!HI', self.number, self.next_in))
+        self.done()
+
+    def close_local(self):
+        self.closed = True
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+        with self.room:
+            self.room.notify_all()
+
+    def done(self):
+        """Both directions are over and acked: the stream goes."""
+        if self.fin_in and self.fin_out and not self.out:
+            self.close_local()
+            self.peer.streams.pop(self.number, None)
+
+
+class Peer:
+    """The other end of one punched path, with what it carries."""
+
+    def __init__(self, endpoint, token, address=None):
+        self.endpoint, self.token, self.address = endpoint, token, address
+        self.connection = connection_of(token)
+        self.alive = True
+        self.joined = threading.Event()     # a HELLO or its ack arrived: the path is open
+        self.heard = time.monotonic()
+        self.said = 0.0
+        self.streams = {}
+        self.next_stream = 1 if endpoint.role == 'guest' else 2  # each side numbers its own, odd and even
+        self.link = None                    # host: the UDP socket this guest's link datagrams leave from
+        self.link_from = None               # guest: the game's own address, to answer it
+
+    def head(self, kind):
+        return bytes([kind]) + self.connection
+
+    def send(self, packet):
+        if self.address and self.alive:
+            self.said = time.monotonic()
+            self.endpoint.send(packet, self.address)
+
+    def open_stream(self, sock, port=None):
+        number = self.next_stream
+        self.next_stream += 2
+        stream = self.streams[number] = Stream(self, number, sock)
+        if port is not None:
+            stream.send_piece(OPEN, struct.pack('!H', port))
+        threading.Thread(target=stream.pump, daemon=True).start()
+        return stream
+
+    def close(self, say=True):
+        if not self.alive:
+            return
+        if say and self.address:
+            self.endpoint.send(self.head(BYE), self.address)
+        self.alive = False
+        for stream in list(self.streams.values()):
+            stream.close_local()
+        self.streams.clear()
+        if self.link is not None:
+            try:
+                self.link.close()
+            except OSError:
+                pass
+        self.endpoint.peers.pop(self.connection, None)
+
+
+class Endpoint:
+    """One side's UDP socket and everything on it. role 'host': guests knock (expect), and what they send
+    goes to the server at `server` (127.0.0.1). role 'guest': connect to a host, then serve() the game's
+    three ports on this PC."""
+
+    def __init__(self, role, server='127.0.0.1', bind=('0.0.0.0', 0), ports=(LINK_PORT, TCP_PORTS), said=None,
+                 asks=None):
+        self.role, self.server = role, server
+        self.link_port, self.tcp_ports = ports
+        self.asks = tuple(asks or self.tcp_ports)   # guest: the host's port each of its TCP ports stands for
+        self.said = said or (lambda text: None)
+        self.sock = roomy(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+        self.sock.bind(bind)
+        self.port = self.sock.getsockname()[1]
+        self.peers = {}                 # connection -> Peer
+        self.stun_waits = {}            # transaction -> [Event, answer]
+        self.listeners = []
+        self.running = True
+        self.drop = None                # tests: a function(packet) -> True to lose it on the way out
+        self.lock = threading.Lock()
+        threading.Thread(target=self.receive, daemon=True).start()
+        threading.Thread(target=self.tick, daemon=True).start()
+
+    # -- the wire --
+    def send(self, packet, address):
+        if self.drop is not None and self.drop(packet):
+            return
+        try:
+            self.sock.sendto(packet, address)
+        except OSError:
+            pass
+
+    def public_address(self, servers=STUN_SERVERS, timeout=1.5):
+        """What every STUN server that answered says this socket looks like: [(address, port) or None]."""
+        waits = []
+        for server in servers:
+            request, transaction = stun_request()
+            wait = self.stun_waits[transaction] = [threading.Event(), None]
+            waits.append((transaction, wait))
+            try:
+                self.sock.sendto(request, (socket.gethostbyname(server[0]), server[1]))
+            except OSError:
+                wait[0].set()
+        deadline = time.monotonic() + timeout
+        answers = []
+        for transaction, wait in waits:
+            wait[0].wait(max(0.0, deadline - time.monotonic()))
+            answers.append(wait[1])
+            self.stun_waits.pop(transaction, None)
+        return answers
+
+    def receive(self):
+        while self.running:
+            try:
+                ready, _w, _x = select.select([self.sock], [], [], 0.5)
+                if not ready:
+                    continue
+                data, sender = self.sock.recvfrom(65535)
+            except (OSError, ValueError):
+                if not self.running:
+                    return
+                continue
+            try:
+                self.handle(data, sender)
+            except Exception:  # noqa: BLE001 - one broken packet never ends the tunnel
+                pass
+
+    def handle(self, data, sender):
+        if is_stun(data):
+            wait = self.stun_waits.get(data[8:20])
+            if wait is not None:
+                wait[1] = stun_answer(data)
+                wait[0].set()
+            return
+        if len(data) < 5 or data[0] < HELLO:
+            return
+        kind, peer = data[0], self.peers.get(data[1:5])
+        if peer is None or not peer.alive:
+            return
+        body = data[5:]
+        if kind in (HELLO, HELLO_ACK):
+            if body[:TOKEN_BYTES] != peer.token:
+                return
+            peer.address = sender     # the address the router really gave it: what the directory said may be stale
+            peer.heard = time.monotonic()
+            if kind == HELLO:
+                self.send(peer.head(HELLO_ACK) + peer.token, sender)
+            if not peer.joined.is_set():
+                peer.joined.set()
+                self.said(f'tunnel: joined with {sender[0]}')
+            return
+        if not peer.joined.is_set() or sender != peer.address:
+            return
+        peer.heard = time.monotonic()
+        if kind == DGRAM:
+            self.link_in(peer, body)
+        elif kind == SEG and len(body) >= 7:
+            number, piece, what = struct.unpack('!HIB', body[:7])
+            self.piece_in(peer, number, piece, what, body[7:])
+        elif kind == ACK and len(body) >= 6:
+            number, upto = struct.unpack('!HI', body[:6])
+            stream = peer.streams.get(number)
+            if stream is not None:
+                stream.acked(upto)
+                stream.done()
+        elif kind == BYE:
+            self.said('tunnel: the other side left')
+            peer.close(say=False)
+
+    def piece_in(self, peer, number, piece, what, payload):
+        stream = peer.streams.get(number)
+        if stream is None:
+            if what != OPEN or piece != 0 or self.role != 'host' or len(payload) < 2:
+                # a piece of a stream that is over: ack it so the sender stops
+                self.send(peer.head(ACK) + struct.pack('!HI', number, piece + 1), peer.address)
+                return
+            port = struct.unpack('!H', payload[:2])[0]
+            sock = None
+            if port in self.tcp_ports:
+                try:
+                    sock = socket.create_connection((self.server, port), timeout=5)
+                    sock.settimeout(None)
+                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                except OSError:
+                    sock = None
+            if sock is None:
+                # Not one of the server's ports, or the server is not up: the game's connection ends.
+                stream = peer.streams[number] = Stream(peer, number, socket.socket())
+                stream.next_in, stream.closed, stream.fin_in, stream.fin_out = 1, True, True, True
+                self.send(peer.head(ACK) + struct.pack('!HI', number, 1), peer.address)
+                threading.Thread(target=stream.send_piece, args=(FIN,), daemon=True).start()
+                return
+            stream = peer.streams[number] = Stream(peer, number, sock)
+            threading.Thread(target=stream.pump, daemon=True).start()
+        stream.arrived(piece, what, payload)
+
+    # -- the link's datagrams --
+    def link_in(self, peer, body):
+        if self.role == 'host':
+            if peer.link is None:
+                peer.link = roomy(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+                peer.link.connect((self.server, self.link_port))
+                threading.Thread(target=self.link_back, args=(peer,), daemon=True).start()
+            try:
+                peer.link.send(body)
+            except OSError:
+                pass
+        elif peer.link is not None and peer.link_from:
+            try:
+                peer.link.sendto(body, peer.link_from)
+            except OSError:
+                pass
+
+    def link_back(self, peer):
+        """Host: what the server sends this guest goes back through the tunnel."""
+        while peer.alive and self.running:
+            try:
+                ready, _w, _x = select.select([peer.link], [], [], 0.5)
+                if ready:
+                    peer.send(peer.head(DGRAM) + peer.link.recv(65535))
+            except (OSError, ValueError):
+                if not peer.alive:
+                    return
+                time.sleep(0.05)  # the server is not up yet (ICMP refused): the game sends again
+
+    # -- the punch --
+    def expect(self, token, candidates=()):
+        """Host: a guest with this token is coming from one of these addresses. Returns its Peer at once;
+        peer.joined says when the path is open."""
+        peer = self.peers[connection_of(token)] = Peer(self, token)
+        threading.Thread(target=self.punch, args=(peer, list(candidates)), daemon=True).start()
+        return peer
+
+    def connect(self, token, candidates, wait=PUNCH_FOR_S):
+        """Guest: punches towards the host's addresses. Returns the Peer once joined, None when not."""
+        peer = self.peers[connection_of(token)] = Peer(self, token)
+        threading.Thread(target=self.punch, args=(peer, list(candidates)), daemon=True).start()
+        if peer.joined.wait(wait):
+            return peer
+        peer.close(say=False)
+        return None
+
+    def punch(self, peer, candidates, lasts=PUNCH_FOR_S):
+        deadline = time.monotonic() + lasts
+        hello = peer.head(HELLO) + peer.token
+        while self.running and peer.alive and not peer.joined.is_set() and time.monotonic() < deadline:
+            for address in candidates:
+                self.send(hello, tuple(address))
+            peer.joined.wait(PUNCH_EVERY_S)
+        if not peer.joined.is_set() and self.role == 'host':
+            peer.close(say=False)
+
+    # -- guest: the game's three ports on this PC --
+    def serve(self, peer, address='127.0.0.1'):
+        """Listens on this PC for the game: the link's UDP port and the two TCP ports. Raises OSError when
+        a port is taken (a server runs on this PC)."""
+        link = roomy(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+        link.bind((address, self.link_port))
+        peer.link = link
+        self.listeners.append(link)
+        threading.Thread(target=self.link_out, args=(peer,), daemon=True).start()
+        for port, asked in zip(self.tcp_ports, self.asks):
+            listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind((address, port))
+            listener.listen(16)
+            self.listeners.append(listener)
+            threading.Thread(target=self.accept, args=(peer, listener, asked), daemon=True).start()
+
+    def link_out(self, peer):
+        while peer.alive and self.running:
+            try:
+                ready, _w, _x = select.select([peer.link], [], [], 0.5)
+                if ready:
+                    data, peer.link_from = peer.link.recvfrom(65535)
+                    peer.send(peer.head(DGRAM) + data)
+            except (OSError, ValueError):
+                if not peer.alive or not self.running:
+                    return
+
+    def accept(self, peer, listener, port):
+        while peer.alive and self.running:
+            try:
+                ready, _w, _x = select.select([listener], [], [], 0.5)
+                if ready:
+                    sock, _from = listener.accept()
+                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    peer.open_stream(sock, port)
+            except (OSError, ValueError):
+                return
+
+    # -- time --
+    def tick(self):
+        while self.running:
+            time.sleep(0.05)
+            now = time.monotonic()
+            for peer in list(self.peers.values()):
+                if not peer.joined.is_set():
+                    continue
+                if now - peer.heard > QUIET_S:
+                    self.said('tunnel: the other side went quiet')
+                    peer.close(say=False)
+                    continue
+                if now - peer.said > ALIVE_EVERY_S:
+                    peer.send(peer.head(ALIVE))
+                for stream in list(peer.streams.values()):
+                    stream.resend(now)
+
+    def close(self):
+        for peer in list(self.peers.values()):
+            peer.close()
+        self.running = False
+        for listener in self.listeners:
+            try:
+                listener.close()
+            except OSError:
+                pass
+        try:
+            self.sock.close()
+        except OSError:
+            pass
