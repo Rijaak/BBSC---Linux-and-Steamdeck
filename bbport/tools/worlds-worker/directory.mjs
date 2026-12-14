@@ -2,8 +2,10 @@
 // The worlds directory's rules, the same as tools/worlds_directory.py (its tests are this file's
 // specification; tools/worlds-worker/test.mjs runs the same cases). No platform calls in here.
 export const EXPIRES = 150, PER_ADDRESS = 3, MAX_WORLDS = 500, MAX_BODY = 2048;
+export const KNOCKS = 10, KNOCKS_IN = 60;   // knocks one address may make, in so many seconds
 const NAME = /^[A-Za-z0-9_-]{3,16}$/, WORLD_ID = /^[0-9a-f]{16,32}$/, TOKEN = /^[0-9a-f]{16,64}$/;
-const RELEASE = /^[0-9A-Za-z.+-]{1,24}$/;
+const RELEASE = /^[0-9A-Za-z.+-]{1,24}$/, KEY = /^[0-9a-f]{32}$/;
+const port = (value) => Number.isInteger(value) && value >= 1024 && value <= 65535;
 
 // Whether an address may be listed: a public IPv4 one.
 export function listable(address) {
@@ -30,6 +32,7 @@ export class Directory {
         this.now = now;
         this.hash = hash;
         this.worlds = new Map();
+        this.knocks = new Map();   // address -> times of its last knocks
     }
 
     expire() {
@@ -46,6 +49,9 @@ export class Directory {
             return { ok: false, error: 'the name must be 3-16 letters, digits, _ or -' };
         if (typeof release !== 'string' || (release !== '' && !RELEASE.test(release)))
             return { ok: false, error: 'bad release' };
+        // 1.5.0.5.4: the outside port of the host's tunnel socket (STUN told it); none: no tunnel.
+        const tunnel = body.tunnel === undefined ? 0 : body.tunnel;
+        if (tunnel !== 0 && !port(tunnel)) return { ok: false, error: 'bad tunnel port' };
         if (!listable(address))
             return { ok: false, error: 'only a public internet address can be listed', address };
         const hashed = await this.hash(token);
@@ -58,8 +64,10 @@ export class Directory {
             for (const world of this.worlds.values()) if (world.address === address) same++;
             if (same >= PER_ADDRESS) return { ok: false, error: 'too many worlds from this address' };
         }
-        this.worlds.set(id, { name, address, release, token: hashed, seen: this.now() });
-        return { ok: true, address, expires: EXPIRES };
+        const changed = !known || known.name !== name || known.address !== address || known.release !== release
+            || known.tunnel !== tunnel;
+        this.worlds.set(id, { name, address, release, tunnel, token: hashed, seen: this.now() });
+        return { ok: true, address, expires: EXPIRES, ...(changed ? { changed: true } : {}) };
     }
 
     async withdraw(body) {
@@ -77,8 +85,41 @@ export class Directory {
         this.expire();
         const now = this.now();
         const worlds = [...this.worlds].map(([id, w]) => ({
-            id, name: w.name, address: w.address, release: w.release, age: Math.floor(now - w.seen) }));
+            id, name: w.name, address: w.address, release: w.release, age: Math.floor(now - w.seen),
+            ...(w.tunnel ? { tunnel: w.tunnel } : {}) }));
         worlds.sort((x, y) => x.age - y.age);
         return { worlds, expires: EXPIRES };
+    }
+
+    // Whether this token is the listed world's.
+    async owns(id, token) {
+        if (typeof id !== 'string' || typeof token !== 'string' || !TOKEN.test(token)) return false;
+        this.expire();
+        const known = this.worlds.get(id);
+        return Boolean(known) && known.token === (await this.hash(token));
+    }
+
+    // 1.5.0.5.4: a guest asks a listed host to punch towards it. `address` is the guest's, as the
+    // platform saw it; the body says the outside port of the guest's tunnel socket and the key both
+    // sides will send each other. The answer names the host's address and port, and `message` is
+    // what the platform hands the host over its open line.
+    knock(address, body) {
+        const { id, key } = body;
+        if (typeof id !== 'string' || !WORLD_ID.test(id) || typeof key !== 'string' || !KEY.test(key)
+            || !port(body.port)) return { ok: false, error: 'bad knock' };
+        if (!listable(address)) return { ok: false, error: 'only a public internet address can knock', address };
+        this.expire();
+        const world = this.worlds.get(id);
+        if (!world) return { ok: false, error: 'this world is not listed any more' };
+        if (!world.tunnel) return { ok: false, error: 'this host has no tunnel' };
+        const now = this.now();
+        const times = (this.knocks.get(address) || []).filter((at) => at > now - KNOCKS_IN);
+        if (times.length >= KNOCKS) return { ok: false, error: 'too many knocks: wait a minute' };
+        times.push(now);
+        this.knocks.set(address, times);
+        if (this.knocks.size > 4 * MAX_WORLDS)
+            for (const [who, when] of this.knocks) if (when[when.length - 1] <= now - KNOCKS_IN) this.knocks.delete(who);
+        return { ok: true, address: world.address, port: world.tunnel,
+                 message: { knock: { address, port: body.port, key } } };
     }
 }
