@@ -5,10 +5,15 @@
 // 1.5.0.5.4: a host with a tunnel keeps one WebSocket open here (GET /host), and a guest's knock
 // (POST /knock) is handed to it at once, so both can punch towards each other. The WebSockets
 // hibernate: the object sleeps between events and costs nothing while it waits. A sleeping object
-// forgets its memory, so the list is kept in the object's storage too (written when an entry is
-// new or changes, not at every renewal; after a wake every entry counts as just renewed).
+// forgets its memory, so the list is kept in the object's storage too: written when an entry is
+// new or changes, and otherwise every WRITE_EVERY seconds, not at every renewal. After a wake an
+// entry counts as renewed WRITE_EVERY seconds after its last write at most, so a host that went
+// away without a word is gone within EXPIRES + WRITE_EVERY seconds. (The first version counted
+// every entry as just renewed at each wake: a dead entry never left the list, 2026-12-13.)
 import { DurableObject } from 'cloudflare:workers';
 import { Directory, MAX_BODY } from './directory.mjs';
+
+const WRITE_EVERY = 300;
 
 async function sha256(text) {
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -22,20 +27,30 @@ export class Worlds extends DurableObject {
     constructor(ctx, env) {
         super(ctx, env);
         this.directory = new Directory(() => Date.now() / 1000, sha256);
+        this.kept = new Map();   // id -> when its entry was last written to storage
         // A host's "ping" is answered "pong" without waking the object.
         ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
         ctx.blockConcurrencyWhile(async () => {
             const kept = await ctx.storage.list({ prefix: 'w:' });
             const now = Date.now() / 1000;
-            for (const [key, world] of kept) this.directory.worlds.set(key.slice(2), { ...world, seen: now });
+            for (const [key, { kept: written = 0, ...world }] of kept) {
+                this.kept.set(key.slice(2), written);
+                this.directory.worlds.set(key.slice(2), { ...world, seen: Math.min(now, written + WRITE_EVERY) });
+            }
         });
     }
 
     // The storage follows the list: what expired or was withdrawn goes, what changed is written.
     async keep(id) {
         const world = this.directory.worlds.get(id);
-        if (world) await this.ctx.storage.put('w:' + id, world);
-        else await this.ctx.storage.delete('w:' + id);
+        if (world) {
+            const now = Date.now() / 1000;
+            this.kept.set(id, now);
+            await this.ctx.storage.put('w:' + id, { ...world, kept: now });
+        } else {
+            this.kept.delete(id);
+            await this.ctx.storage.delete('w:' + id);
+        }
     }
 
     async forget() {
@@ -43,6 +58,7 @@ export class Worlds extends DurableObject {
         this.directory.expire();
         const gone = before.filter((id) => !this.directory.worlds.has(id));
         if (gone.length) await this.ctx.storage.delete(gone.map((id) => 'w:' + id));
+        for (const id of gone) this.kept.delete(id);
         for (const id of gone) for (const socket of this.ctx.getWebSockets(id)) socket.close(1000, 'not listed');
     }
 
@@ -52,7 +68,7 @@ export class Worlds extends DurableObject {
         await this.forget();
         if (request.method === 'GET' && url.pathname === '/worlds') return json(this.directory.listing());
         if (request.method === 'GET' && url.pathname === '/')
-            return json({ service: 'Yharnam Together worlds directory', version: 2 });
+            return json({ service: 'Yharnam Together worlds directory', version: 3 });
         if (request.method === 'GET' && url.pathname === '/host') {
             if (request.headers.get('Upgrade') !== 'websocket') return json({ ok: false, error: 'a WebSocket is expected' }, 426);
             const id = url.searchParams.get('id') || '';
@@ -72,7 +88,8 @@ export class Worlds extends DurableObject {
             return json({ ok: false, error: 'not JSON' }, 400);
         if (url.pathname === '/announce') {
             const { changed, ...answer } = await this.directory.announce(caller, body);
-            if (changed) await this.keep(body.id);
+            if (answer.ok && (changed || Date.now() / 1000 - (this.kept.get(body.id) || 0) >= WRITE_EVERY))
+                await this.keep(body.id);
             return json(answer);
         }
         if (url.pathname === '/withdraw') {
