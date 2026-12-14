@@ -256,7 +256,8 @@ def wants_listing(settings, hosts_here):
     return settings.get('list_world') == '1' and bool(directory_url(settings)) and hosts_here
 
 
-def list_world(settings, release, still, said=None, save=None, every=ANNOUNCE_EVERY, opener=None, tunnel=None):
+def list_world(settings, release, still, said=None, save=None, every=ANNOUNCE_EVERY, opener=None, tunnel=None,
+               players=server_players):
     """Starts announcing this PC's world (wants_listing was checked by the caller) and returns the
     Announcer. The entry's id and token are made the first time and kept (`save(settings)`)."""
     if not (WORLD_ID.fullmatch(settings.get('world_id') or '') and settings.get('world_token')):
@@ -264,7 +265,7 @@ def list_world(settings, release, still, said=None, save=None, every=ANNOUNCE_EV
         if save:
             save(settings)
     return Announcer(directory_url(settings), settings['world_id'], settings['world_token'],
-                     world_name(settings), release, still, said, every, opener, tunnel).start()
+                     world_name(settings), release, still, said, every, opener, tunnel, players).start()
 
 
 class Announcer:

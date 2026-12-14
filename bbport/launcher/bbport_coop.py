@@ -82,6 +82,9 @@ DEFAULTS = {'game': '', 'update': '', 'role': 'guest', 'host_ip': '', 'account':
             # 1.5.0.5.4: 'tunnel' '0' keeps a listed host from opening one; 'via_world' is the listed world a
             # guest joins through its tunnel when 'host_ip' is still 'via_address' (the worlds window's Join).
             'tunnel': '1', 'via_world': '', 'via_address': '',
+            # 'board' '0': the game is pointed straight at the server as before 1.5.0.5.4, and its worlds
+            # screen cannot change worlds (bbport_board).
+            'board': '1',
             # 1.5.0.5.3, the worlds list (bbport_worlds): the directory's address ('' = none set up),
             # '1' lists this PC's world while it hosts (off by default: it shows the internet address),
             # the name shown, and this install's entry (made the first time it lists).
@@ -1370,13 +1373,15 @@ def launch_settings(install, settings, say=print, on_prepared=None):
                         password=secret, link_key=link_key_for(settings, settings['host_ip']))
     user = install / 'user'
     user.mkdir(parents=True, exist_ok=True)
-    (user / 'host_overrides.custom.json').write_text(host_overrides(settings['host_ip']), encoding='utf-8')
+    (user / 'host_overrides.custom.json').write_text(
+        host_overrides(settings['host_ip'], settings.get('backend_port') or BACKEND_PORT), encoding='utf-8')
     return settings, root, note
 
 
-def host_overrides(host_ip):
-    """user\\host_overrides.custom.json: the game's own server is the host's backend."""
-    return json.dumps({GAME_SERVER: f'http://{host_ip}:{BACKEND_PORT}'}, indent=2) + '\n'
+def host_overrides(host_ip, port=BACKEND_PORT):
+    """user\\host_overrides.custom.json: the game's own server is the host's backend (1.5.0.5.4: or the
+    switchboard's port for it on this PC)."""
+    return json.dumps({GAME_SERVER: f'http://{host_ip}:{port}'}, indent=2) + '\n'
 
 
 def import_saves(install, source):
@@ -1581,7 +1586,7 @@ def game_environment(env, settings, install, root):
         'BB_ONLINE': '1',
         # A region's shard links at its own port (region_settings); the HTTP ports are the usual ones.
         'BB_SHADNET_SERVER': f'{host}:{settings.get("link_port") or MATCHING_PORT}',
-        'BB_SHADNET_WEBAPI': f'http://{host}:{WEBAPI_PORT}',
+        'BB_SHADNET_WEBAPI': f'http://{host}:{settings.get("webapi_port") or WEBAPI_PORT}',
         'BB_SHADNET_NPID': settings['account'], 'BB_SHADNET_PASSWORD': settings['password'],
         'SHADPS4_BLOODBORNE_SEAMLESS_COOP': '1',
         'SHADPS4_BLOODBORNE_RE_TRACE': '0',
