@@ -6,7 +6,7 @@ cd -- "$(dirname -- "$0")"
 V=1.5.0.5.4
 BASE=https://github.com/Rijaak/BBSC---Linux-and-Steamdeck/releases/download/v$V
 WSHA=$1
-LSHA=c5b96b5ddbd5839f105a39448e319776a7384259d4cd0da4d59511a3b9df9558
+LSHA=409aaae742a315fe02a4b6a0d913094ee64d4c4241f9138e59c2a5444517e50e
 sed -e "s|@VERSION@|$V|g" -e "s|@BASE_URL@|$BASE|g" -e "s|@LINUX_FILE@|YharnamTogether-$V-linux.tar.gz|g" -e "s|@LINUX_SHA256@|$LSHA|g" \
     -e "s|@WINDOWS_FILE@|YharnamTogether-$V-windows-portable.zip|g" -e "s|@WINDOWS_SHA256@|$WSHA|g" install.sh > out/YharnamTogether-$V-install.sh
 chmod +x out/YharnamTogether-$V-install.sh
