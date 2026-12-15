@@ -1741,8 +1741,10 @@ PATCH_NOTES_FILE = 'patch-notes.json'
 # v1.5.0" for good, whatever this build had become). Everything that changed since official 1.5.0, as one
 # release at the top; the official releases follow under Earlier releases. Written with each build.
 COMMUNITY_RELEASE = {
-    'version': '1.5.0.5.4', 'date': 'Dec 13, 2026',
+    'version': '1.5.0.5.5', 'date': 'Dec 15, 2026',
     'notes': [
+        'The public server is offline. If your co-op setup was still on it, the launcher now moves it to '
+        'Local on this PC by itself and tells you once: host your own world, or join one from Worlds in the game.',
         'Community build for Windows, Linux and Steam Deck. It plays with everyone on Yharnam Together 1.5.0, '
         'the official Windows build included.',
         'Worlds in the game: the team screen (after Continue) has a Worlds button. See the worlds open now and '
@@ -3140,6 +3142,7 @@ class Launcher:
             self.open_coop(required=True)
         if COOP_INSTALL:
             self.coop_offer_public()
+            self.coop_tell_public_gone()
         root.protocol('WM_DELETE_WINDOW', self.close)
         root.after(100, self.drain_output)
         root.after(30, self.start_motion)
@@ -4326,7 +4329,11 @@ class Launcher:
                                   _('Global: the public server', 'Глобальный: публичный сервер'),
                                   _('Hunters from everywhere, quick match, your account on any PC.',
                                     'Охотники со всего мира, быстрый подбор, ваш аккаунт на любом ПК.'))
-        chosen.grid(row=1, column=0, columnspan=2, sticky='we', pady=(px(8), 0))
+        # 1.5.0.5.5: the public server is gone, so it is not offered; a Global server of the player's own
+        # (a test server's address in coop.json) still is.
+        if not bbport_coop.PUBLIC_SERVER_GONE or bbport_coop.global_url(self.coop) != bbport_coop.GLOBAL_SERVER \
+                or self.coop.get('server_type') == 'global':
+            chosen.grid(row=1, column=0, columnspan=2, sticky='we', pady=(px(8), 0))
         self.build_coop_accounts(chosen.extra)
         # The server's address may come later (a test server): the view follows the choice.
         self.coop_server_type.trace_add('write', lambda *_a: self.coop_auth_follows())
@@ -5288,6 +5295,47 @@ class Launcher:
         self.public_switch = self.button(buttons, _('Switch to the public server'),
                                          lambda: self.coop_answer_public(True), 'primary')
         self.public_switch.pack(side='right', padx=(0, px(10)))
+        cover.place(x=0, y=0, relwidth=1, relheight=1)
+        cover.lift()
+        return cover
+
+    def coop_tell_public_gone(self):
+        """1.5.0.5.5, once: these settings were on the public server, which is gone, and were moved to Local
+        (bbport_coop.leave_public_server). Says so, and what to do now."""
+        if self.coop.get('moved_from_public') != '1':
+            return None
+        tk, px = self.tk, self.px
+        cover = self.public_gone = tk.Frame(self.root, bg=BG)
+        self.chrome.bind_drag(cover)
+        holder = tk.Frame(cover, bg=BG)
+        holder.place(relx=0.5, rely=0.45, anchor='center', width=px(640))
+        card = self.card(holder, _('The public server is offline', 'Публичный сервер отключён'), pad=32)
+        card.frame.pack_configure(padx=0, pady=0)
+        self.label(card, _('Your co-op setup was on the public server. That server no longer answers, so the '
+                           'launcher switched you to Local on this PC. Nothing else changed, and your saves are '
+                           'untouched.\n\nTo play together now: press Continue in the game and open Worlds in the '
+                           'top-left corner of the team screen. Join a world someone has listed, or host your own '
+                           'for friends.',
+                           'Совместная игра была настроена на публичный сервер. Он больше не отвечает, поэтому '
+                           'лаунчер переключил вас на локальный режим на этом ПК. Больше ничего не изменилось, '
+                           'сохранения не тронуты.\n\nЧтобы играть вместе: нажмите «Продолжить» в игре и откройте '
+                           '«Миры» в левом верхнем углу экрана команды. Войдите в мир из списка или создайте свой '
+                           'для друзей.'),
+                   'body', MUTED, wraplength=px(560), justify='left').grid(
+            row=1, column=0, columnspan=2, sticky='w', pady=(px(6), px(20)))
+        buttons = tk.Frame(card, bg=CARD)
+        buttons.grid(row=2, column=0, columnspan=2, sticky='e')
+
+        def done():
+            self.public_gone = None
+            cover.destroy()
+            self.coop['moved_from_public'] = ''
+            try:
+                bbport_coop.save_settings(PORT_DIR, self.coop)
+            except OSError:
+                pass
+        self.public_gone_ok = self.button(buttons, _('OK', 'ОК'), done, 'primary')
+        self.public_gone_ok.pack(side='right')
         cover.place(x=0, y=0, relwidth=1, relheight=1)
         cover.lift()
         return cover

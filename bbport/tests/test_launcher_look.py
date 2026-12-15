@@ -671,6 +671,22 @@ class CoopSettingsTests(unittest.TestCase):
         self.assertEqual(app.coop_step, 0, 'the sign-in tab')
         self.assertIsNone(app.coop_offer_public(), 'never asked on Global')
 
+    def test_a_player_moved_off_the_public_server_is_told_once(self):
+        """1.5.0.5.5: settings that were on the public server (gone) were moved to Local; the launcher says
+        so once, and OK ends it."""
+        app = self.app
+        self.assertIsNone(app.coop_tell_public_gone(), 'nothing to say to a player who was on Local')
+        app.coop['moved_from_public'] = '1'
+        cover = app.coop_tell_public_gone()
+        self.settle(0.3)
+        self.assertIsNotNone(cover)
+        self.assertTrue(cover.winfo_ismapped())
+        app.public_gone_ok.invoke()
+        self.settle(0.3)
+        self.assertIsNone(app.public_gone)
+        self.assertEqual(self.saved[-1]['moved_from_public'], '')
+        self.assertIsNone(app.coop_tell_public_gone(), 'said once')
+
     def test_no_offer_without_a_public_server(self):
         with mock.patch.object(bbport_coop, 'GLOBAL_SERVER', ''):
             self.app.coop['public_asked'] = ''
