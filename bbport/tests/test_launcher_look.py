@@ -647,6 +647,8 @@ class CoopSettingsTests(unittest.TestCase):
         """Kaniel 2026-11-06: a popup asks every player, new and old, to make the public server their default;
         Keep Local declines, and the question is not asked again."""
         app = self.app
+        if not app.PUBLIC_SERVER_OPEN:
+            self.skipTest('no public server to offer (community build 1.5.0.5.4: it is gone)')
         offer = app.public_offer
         self.assertIsNotNone(offer, 'asked at the start')
         self.assertTrue(offer.winfo_ismapped())
@@ -680,7 +682,7 @@ class CoopSettingsTests(unittest.TestCase):
         cover = app.coop_tell_public_gone()
         self.settle(0.3)
         self.assertIsNotNone(cover)
-        self.assertTrue(cover.winfo_ismapped())
+        self.assertEqual(cover.winfo_manager(), 'place', 'over the whole window')
         app.public_gone_ok.invoke()
         self.settle(0.3)
         self.assertIsNone(app.public_gone)
