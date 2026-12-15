@@ -49,6 +49,10 @@ LINUX_KEYS = [
     'You host. The server starts with the game. This host code works on your home network only: {}. Friends elsewhere need a VPN, or your router must open the ports (the launcher asks it when the server starts).',
     'can be joined through a tunnel',
     'Hunters: {}',
+    # 1.5.0.5.5: the notice that the public server is gone
+    'The public server is offline',
+    'OK',
+    'Your co-op setup was on the public server. That server no longer answers, so the launcher switched you to Local on this PC. Nothing else changed, and your saves are untouched.\n\nTo play together now: press Continue in the game and open Worlds in the top-left corner of the team screen. Join a world someone has listed, or host your own for friends.',
 ]
 
 LINUX = {
@@ -99,6 +103,9 @@ LINUX = {
         'أنت المستضيف. يبدأ الخادم مع اللعبة. رمز المستضيف هذا يعمل على شبكتك المنزلية فقط: {}. الأصدقاء في أماكن أخرى يحتاجون VPN، أو أن يفتح موجّهك المنافذ (يطلب المشغّل ذلك عند بدء الخادم).',
         'يمكن الانضمام عبر نفق',
         'الصيادون: {}',
+        'الخادم العام غير متصل',
+        'موافق',
+        'كان إعداد اللعب التعاوني لديك على الخادم العام. هذا الخادم لم يعد يستجيب، لذلك حوّلك المشغّل إلى الوضع المحلي على هذا الحاسوب. لم يتغير شيء آخر، وملفات الحفظ لم تُمس.\n\nللعب معًا الآن: اضغط «متابعة» في اللعبة وافتح «العوالم» في الزاوية العلوية اليسرى من شاشة الفريق. انضم إلى عالم أدرجه أحدهم، أو استضف عالمك لأصدقائك.',
     ],
     'es': [
         'DLSS necesita {} en {}: faltan {} (build.sh los copia cuando DLSS_SDK_ROOT está definido). Mientras tanto se usa FSR 3.1.',
@@ -147,6 +154,9 @@ LINUX = {
         'Eres el anfitrión. El servidor se inicia con el juego. Este código de anfitrión solo funciona en tu red doméstica: {}. Los amigos de fuera necesitan una VPN, o que tu router abra los puertos (el launcher se lo pide al iniciar el servidor).',
         'se puede entrar por un túnel',
         'Cazadores: {}',
+        'El servidor público está fuera de línea',
+        'Aceptar',
+        'Tu configuración cooperativa estaba en el servidor público. Ese servidor ya no responde, así que el launcher te cambió a Local en este PC. No cambió nada más y tus partidas guardadas siguen intactas.\n\nPara jugar juntos ahora: pulsa Continuar en el juego y abre Mundos en la esquina superior izquierda de la pantalla del equipo. Únete a un mundo que alguien haya publicado o aloja el tuyo para tus amigos.',
     ],
     'pt': [
         'O DLSS precisa de {} em {}: faltam {} (o build.sh os copia quando DLSS_SDK_ROOT está definido). Até lá, o FSR 3.1 é usado.',
@@ -195,6 +205,9 @@ LINUX = {
         'Você é o anfitrião. O servidor inicia com o jogo. Este código do anfitrião só funciona na sua rede doméstica: {}. Amigos de fora precisam de uma VPN, ou que seu roteador abra as portas (o launcher pede isso ao iniciar o servidor).',
         'dá para entrar por um túnel',
         'Caçadores: {}',
+        'O servidor público está offline',
+        'OK',
+        'Sua configuração de co-op estava no servidor público. Esse servidor não responde mais, então o launcher mudou você para Local neste PC. Nada mais mudou e seus saves estão intactos.\n\nPara jogar junto agora: pressione Continuar no jogo e abra Mundos no canto superior esquerdo da tela da equipe. Entre em um mundo que alguém listou ou hospede o seu para os amigos.',
     ],
     'fr': [
         'DLSS a besoin de {} dans {} : {} manquant(s) (build.sh les copie quand DLSS_SDK_ROOT est défini). En attendant, FSR 3.1 est utilisé.',
@@ -243,6 +256,9 @@ LINUX = {
         'Vous êtes l’hôte. Le serveur démarre avec le jeu. Ce code d’hôte ne fonctionne que sur votre réseau domestique : {}. Les amis ailleurs ont besoin d’un VPN, ou que votre routeur ouvre les ports (le launcher le lui demande au démarrage du serveur).',
         'rejoignable par un tunnel',
         'Chasseurs : {}',
+        'Le serveur public est hors ligne',
+        'OK',
+        "Votre configuration coop était sur le serveur public. Ce serveur ne répond plus, le launcher vous a donc passé en Local sur ce PC. Rien d'autre n'a changé et vos sauvegardes sont intactes.\n\nPour jouer ensemble maintenant : appuyez sur Continuer dans le jeu et ouvrez Mondes en haut à gauche de l'écran d'équipe. Rejoignez un monde listé par quelqu'un ou hébergez le vôtre pour vos amis.",
     ],
     'de': [
         'DLSS braucht {} in {}: {} fehlen (build.sh kopiert sie, wenn DLSS_SDK_ROOT gesetzt ist). Bis dahin wird FSR 3.1 verwendet.',
@@ -291,6 +307,9 @@ LINUX = {
         'Du bist der Host. Der Server startet mit dem Spiel. Dieser Host-Code funktioniert nur in deinem Heimnetz: {}. Freunde außerhalb brauchen ein VPN, oder dein Router muss die Ports öffnen (der Launcher bittet ihn beim Serverstart darum).',
         'Beitritt über einen Tunnel möglich',
         'Jäger: {}',
+        'Der öffentliche Server ist offline',
+        'OK',
+        'Deine Koop-Einrichtung stand auf dem öffentlichen Server. Dieser Server antwortet nicht mehr, deshalb hat der Launcher dich auf Lokal auf diesem PC umgestellt. Sonst hat sich nichts geändert, deine Spielstände sind unberührt.\n\nSo spielt ihr jetzt zusammen: Drücke im Spiel Fortsetzen und öffne Welten oben links im Team-Bildschirm. Tritt einer gelisteten Welt bei oder hoste deine eigene für Freunde.',
     ],
     'it': [
         'DLSS richiede {} in {}: mancano {} (build.sh li copia quando DLSS_SDK_ROOT è impostato). Nel frattempo si usa FSR 3.1.',
@@ -339,6 +358,9 @@ LINUX = {
         'Sei l’host. Il server si avvia con il gioco. Questo codice host funziona solo sulla tua rete domestica: {}. Gli amici altrove hanno bisogno di una VPN, oppure il tuo router deve aprire le porte (il launcher glielo chiede all’avvio del server).',
         'accessibile tramite un tunnel',
         'Cacciatori: {}',
+        'Il server pubblico è offline',
+        'OK',
+        "La tua configurazione co-op era sul server pubblico. Quel server non risponde più, quindi il launcher ti ha spostato su Locale su questo PC. Non è cambiato nient'altro e i tuoi salvataggi sono intatti.\n\nPer giocare insieme ora: premi Continua nel gioco e apri Mondi nell'angolo in alto a sinistra della schermata della squadra. Unisciti a un mondo in elenco oppure ospita il tuo per gli amici.",
     ],
     'pl': [
         'DLSS potrzebuje {} w {}: brakuje {} (build.sh kopiuje je, gdy ustawiono DLSS_SDK_ROOT). Do tego czasu używany jest FSR 3.1.',
@@ -387,6 +409,9 @@ LINUX = {
         'Jesteś hostem. Serwer uruchamia się razem z grą. Ten kod hosta działa tylko w twojej sieci domowej: {}. Znajomi spoza niej potrzebują VPN albo twój router musi otworzyć porty (launcher prosi go o to przy starcie serwera).',
         'można dołączyć przez tunel',
         'Łowcy: {}',
+        'Serwer publiczny jest wyłączony',
+        'OK',
+        'Twoja konfiguracja co-op była ustawiona na serwer publiczny. Ten serwer już nie odpowiada, więc launcher przełączył cię na tryb Lokalny na tym komputerze. Nic więcej się nie zmieniło, a zapisy są nietknięte.\n\nAby teraz grać razem: naciśnij Kontynuuj w grze i otwórz Światy w lewym górnym rogu ekranu drużyny. Dołącz do świata z listy albo załóż własny dla znajomych.',
     ],
     'tr': [
         'DLSS için {} dosyaları {} içinde gerekli: {} eksik (DLSS_SDK_ROOT ayarlıysa build.sh onları kopyalar). O zamana kadar FSR 3.1 kullanılır.',
@@ -435,6 +460,9 @@ LINUX = {
         "Ev sahibi sizsiniz. Sunucu oyunla birlikte başlar. Bu ev sahibi kodu yalnızca ev ağınızda çalışır: {}. Başka yerdeki arkadaşların VPN'e ihtiyacı var ya da yönlendiricinizin bağlantı noktalarını açması gerekir (başlatıcı, sunucu başlarken bunu ister).",
         'tünel üzerinden katılınabilir',
         'Avcılar: {}',
+        'Genel sunucu çevrimdışı',
+        'Tamam',
+        "Co-op ayarın genel sunucudaydı. O sunucu artık yanıt vermiyor, bu yüzden başlatıcı seni bu bilgisayarda Yerel moda aldı. Başka hiçbir şey değişmedi, kayıtlarına dokunulmadı.\n\nŞimdi birlikte oynamak için: oyunda Devam'a bas ve takım ekranının sol üst köşesindeki Dünyalar'ı aç. Listelenen bir dünyaya katıl ya da arkadaşların için kendi dünyanı kur.",
     ],
     'zh': [
         'DLSS 需要 {}（位于 {}）：缺少 {}（设置了 DLSS_SDK_ROOT 时，build.sh 会复制它们）。在此之前使用 FSR 3.1。',
@@ -483,6 +511,9 @@ LINUX = {
         '你是主机。服务器随游戏启动。此主机代码仅在你的家庭网络内有效：{}。其他地方的朋友需要 VPN，或者你的路由器必须开放端口（启动服务器时启动器会请求它）。',
         '可通过隧道加入',
         '猎人：{}',
+        '公共服务器已离线',
+        '确定',
+        '你的联机设置原本使用公共服务器。该服务器已不再响应，因此启动器已将你切换为本机的本地模式。其他设置没有变化，存档也未受影响。\n\n现在一起游玩的方法：在游戏中按“继续”，然后打开队伍界面左上角的“世界”。加入别人列出的世界，或为朋友开设自己的世界。',
     ],
     'ja': [
         'DLSS には {} が必要です（場所：{}）：{} が見つかりません（DLSS_SDK_ROOT を設定すると build.sh がコピーします）。それまでは FSR 3.1 を使います。',
@@ -531,6 +562,9 @@ LINUX = {
         'あなたがホストです。サーバーはゲームと一緒に起動します。このホストコードはホームネットワーク内でのみ使えます：{}。ほかの場所のフレンドには VPN が必要か、ルーターがポートを開く必要があります（サーバー起動時にランチャーが依頼します）。',
         'トンネル経由で参加できます',
         '狩人: {}',
+        '公開サーバーはオフラインです',
+        'OK',
+        '協力プレイの設定は公開サーバーになっていました。そのサーバーは応答しなくなったため、ランチャーがこのPCのローカルに切り替えました。ほかは何も変わっておらず、セーブデータもそのままです。\n\n一緒に遊ぶには：ゲームで「コンティニュー」を押し、チーム画面の左上にある「ワールド」を開きます。公開されているワールドに参加するか、フレンド用に自分のワールドをホストしてください。',
     ],
     'ko': [
         'DLSS에는 {}가 필요합니다(위치: {}): {} 없음(DLSS_SDK_ROOT를 설정하면 build.sh가 복사합니다). 그때까지는 FSR 3.1을 사용합니다.',
@@ -579,6 +613,9 @@ LINUX = {
         '당신이 호스트입니다. 서버는 게임과 함께 시작됩니다. 이 호스트 코드는 홈 네트워크에서만 작동합니다: {}. 다른 곳의 친구는 VPN이 필요하거나 공유기가 포트를 열어야 합니다(서버 시작 시 런처가 요청합니다).',
         '터널을 통해 참가할 수 있음',
         '사냥꾼: {}',
+        '공개 서버가 오프라인입니다',
+        '확인',
+        '협동 플레이 설정이 공개 서버로 되어 있었습니다. 그 서버가 더 이상 응답하지 않아 런처가 이 PC의 로컬로 전환했습니다. 다른 것은 바뀌지 않았고 세이브도 그대로입니다.\n\n지금 함께 플레이하려면: 게임에서 계속하기를 누르고 팀 화면 왼쪽 위의 월드를 여세요. 목록에 있는 월드에 참가하거나 친구를 위해 직접 월드를 호스트하세요.',
     ],
     'th': [
         'DLSS ต้องใช้ {} ใน {}: ขาด {} (build.sh จะคัดลอกให้เมื่อตั้งค่า DLSS_SDK_ROOT) ระหว่างนี้จะใช้ FSR 3.1',
@@ -627,5 +664,8 @@ LINUX = {
         'คุณเป็นโฮสต์ เซิร์ฟเวอร์จะเริ่มพร้อมกับเกม รหัสโฮสต์นี้ใช้ได้เฉพาะในเครือข่ายบ้านของคุณ: {} เพื่อนที่อยู่ที่อื่นต้องใช้ VPN หรือเราเตอร์ของคุณต้องเปิดพอร์ต (ตัวเปิดเกมจะขอเมื่อเซิร์ฟเวอร์เริ่ม)',
         'เข้าร่วมผ่านอุโมงค์ได้',
         'นักล่า: {}',
+        'เซิร์ฟเวอร์สาธารณะออฟไลน์',
+        'ตกลง',
+        'การตั้งค่าโคออปของคุณอยู่ที่เซิร์ฟเวอร์สาธารณะ เซิร์ฟเวอร์นั้นไม่ตอบสนองแล้ว ตัวเปิดเกมจึงเปลี่ยนคุณเป็นโหมดโลคัลบนพีซีเครื่องนี้ อย่างอื่นไม่มีอะไรเปลี่ยน และเซฟของคุณยังอยู่ครบ\n\nวิธีเล่นด้วยกันตอนนี้: กด Continue ในเกม แล้วเปิด Worlds ที่มุมซ้ายบนของหน้าจอทีม เข้าร่วมโลกที่มีคนลงรายการไว้ หรือโฮสต์โลกของคุณเองให้เพื่อน',
     ],
 }

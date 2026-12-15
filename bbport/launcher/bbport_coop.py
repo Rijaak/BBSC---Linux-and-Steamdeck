@@ -74,6 +74,9 @@ DEFAULTS = {'game': '', 'update': '', 'role': 'guest', 'host_ip': '', 'account':
             # signed in (never its password); another Global server's address than GLOBAL_SERVER (a test
             # server).
             'server_type': 'local', 'global_name': '', 'global_server': '',
+            # 1.5.0.5.5: '1' when these settings were moved off the public server that is gone
+            # (leave_public_server), until the launcher has said so once.
+            'moved_from_public': '',
             # Kaniel 2026-11-06: '1' once the player answered the launcher's offer of the public server.
             'public_asked': '',
             # 1.5.0.5.2: '0' leaves the host's server to Start server; anything else starts it with the game
@@ -403,6 +406,26 @@ GLOBAL_CLOSED_TEXT = 'The public server is not open yet.'
 # A new id on a Global server without a sign-in, or an old or signed-out secret (the server's
 # link_server.cpp AccountFirst).
 SIGN_IN_FIRST = ('account:',)
+
+
+# Community build 1.5.0.5.5: the public server is gone (its name stopped resolving, 2026-12-13; two
+# players on 2026-12-14 kept getting "The server does not answer" after installing 1.5.0.5.4, their
+# settings still on it).
+PUBLIC_SERVER_GONE = True
+
+
+def leave_public_server(settings, addresses=None):
+    """Settings left on the public server that is gone go to Local: the host's address they had before,
+    else this PC's own (it hosts its own world; the game's Worlds screen joins others). A Global server of
+    the player's own (`global_server`: a test server) is left alone. A PC with no network address keeps
+    no host: the co-op setup asks for one. True when the settings changed."""
+    if not PUBLIC_SERVER_GONE or settings.get('server_type') != 'global' or global_url(settings) != GLOBAL_SERVER:
+        return False
+    settings['server_type'] = 'local'
+    if not valid_host(str(settings.get('host_ip', ''))):
+        settings['host_ip'] = hosting_address(addresses)
+    settings['moved_from_public'] = '1'
+    return True
 
 
 def global_url(settings):
@@ -774,6 +797,7 @@ def load_settings(install):
     move_old_rules(install)
     settings = read_settings(install)
     own = with_own_player_id(dict(settings), this_machine())
+    leave_public_server(own)
     if own != settings:
         settings = own
         try:
