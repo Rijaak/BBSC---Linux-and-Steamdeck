@@ -3,10 +3,10 @@
 # build-installers.sh <windows zip sha256>
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
-V=1.5.0.5.4
+V=1.5.0.5.5
 BASE=https://github.com/Rijaak/BBSC---Linux-and-Steamdeck/releases/download/v$V
 WSHA=$1
-LSHA=1856e1b195d1b4832cb818c20be1eb57d9c420a66fefd68f52c99decceb7662c
+LSHA=6ca12d3cf185ac0407eb11d77cf015f9f7e2da03ea7c1a6535c43243429eac63
 sed -e "s|@VERSION@|$V|g" -e "s|@BASE_URL@|$BASE|g" -e "s|@LINUX_FILE@|YharnamTogether-$V-linux.tar.gz|g" -e "s|@LINUX_SHA256@|$LSHA|g" \
     -e "s|@WINDOWS_FILE@|YharnamTogether-$V-windows-portable.zip|g" -e "s|@WINDOWS_SHA256@|$WSHA|g" install.sh > out/YharnamTogether-$V-install.sh
 chmod +x out/YharnamTogether-$V-install.sh
