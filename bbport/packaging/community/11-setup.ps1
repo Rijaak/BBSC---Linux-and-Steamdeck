@@ -4,7 +4,7 @@ $V='1.5.0.5.5'; $share='C:\bbwork\share'
 $lin="YharnamTogether-$V-linux.tar.gz"; $win="YharnamTogether-$V-windows-portable.zip"; $ish="YharnamTogether-$V-install.sh"
 function Sha($f) { (Get-FileHash "$share\$f" -Algorithm SHA256).Hash.ToLower() }
 # The Linux package is not on the release page yet when this runs: its checksum as built.
-$ls='6ca12d3cf185ac0407eb11d77cf015f9f7e2da03ea7c1a6535c43243429eac63'; $ws=Sha $win; $is=Sha $ish
+$ls='f5c27e1ea040e544b1afa01ab04ffc3dd273dea50d2c8593eb77d851fc4da5bd'; $ws=Sha $win; $is=Sha $ish
 "linux $ls"; "windows $ws"; "install.sh $is"
 $base="https://github.com/Rijaak/BBSC---Linux-and-Steamdeck/releases/download/v$V"
 & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' /Qp "/DAppVersion=$V" "/DBaseUrl=$base" "/DWindowsFile=$win" "/DWindowsSha=$ws" "/DLinuxFile=$lin" "/DLinuxSha=$ls" "/DInstallShFile=$ish" "/DInstallShSha=$is" "/DIconFile=C:\bb\src\bbport\launcher\bloodborne.ico" "/DOutputDir=$share" C:\bbwork\setup.iss 2>&1 | ForEach-Object { "$_" }
