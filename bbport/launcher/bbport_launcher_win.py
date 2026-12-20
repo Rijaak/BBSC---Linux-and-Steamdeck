@@ -1743,6 +1743,8 @@ PATCH_NOTES_FILE = 'patch-notes.json'
 COMMUNITY_RELEASE = {
     'version': '1.5.0.5.5', 'date': 'Dec 15, 2026',
     'notes': [
+        'On keyboard, L (list my world) and R (refresh) now work on the Worlds page in the game.',
+        'The launcher now says that friends elsewhere need no address: you list your world from Worlds in the game.',
         'The public server is offline. If your co-op setup was still on it, the launcher now moves it to '
         'Local on this PC by itself and tells you once: host your own world, or join one from Worlds in the game.',
         'Community build for Windows, Linux and Steam Deck. It plays with everyone on Yharnam Together 1.5.0, '
@@ -4883,11 +4885,11 @@ class Launcher:
             else:
                 shown = code
                 text = _('You host. The server starts with the game. This host code works on your home network '
-                         'only: {}. Friends elsewhere need a VPN, or your router must open the ports (the launcher '
-                         'asks it when the server starts).',
+                         'only: {}. Friends elsewhere need no address: in the game, open Worlds (top-left of the '
+                         'team screen) and list your world, and they join it from their Worlds page.',
                          'Вы хост. Сервер запускается вместе с игрой. Этот код хоста работает только в домашней '
-                         'сети: {}. Друзьям в других сетях нужен VPN, либо роутер должен открыть порты (лаунчер '
-                         'просит его при запуске сервера).').format(code)
+                         'сети: {}. Друзьям в других сетях адрес не нужен: в игре откройте «Миры» (слева вверху '
+                         'на экране команды) и добавьте свой мир в список, и они войдут со своей страницы «Миры».').format(code)
         elif code:
             text = _("You join this host's world.", 'Вы входите в мир этого хоста.')
         else:
