@@ -36,13 +36,26 @@ POLL_S = 0.25
 WORLDS_FRESH_S = 20.0       # a list read this long ago is read again when the screen asks
 
 
+def swap_in(temporary, path):
+    """The rename over the old file. On Windows it is refused while the game has the file open to read it
+    (found by the keeper's tests on Windows, 2026-12-21: PermissionError, and the keeper's thread ended
+    with it, so the worlds screen got no more answers): tried again for a second, then written in place."""
+    for _attempt in range(40):
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError:
+            time.sleep(0.025)
+    Path(path).write_bytes(Path(temporary).read_bytes())
+
+
 def put(path, data):
     """Writes `data` as JSON to `path`, whole (a rename over the old file)."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + '.new')
     temporary.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
-    os.replace(temporary, path)
+    swap_in(temporary, path)
 
 
 def take(path):
@@ -66,7 +79,7 @@ def put_text(path, lines):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + '.new')
     temporary.write_text(''.join(line + '\n' for line in lines), encoding='utf-8')
-    os.replace(temporary, path)
+    swap_in(temporary, path)
 
 
 def take_ask(user):
@@ -312,7 +325,10 @@ class Keeper:
                     except Exception as error:  # noqa: BLE001 - one ask gone wrong never ends the keeper
                         self.status, self.busy = f'Something went wrong: {error}', False
                     self.seq, self.busy = seq, False
-                    self.write_state()
+                    try:
+                        self.write_state()
+                    except OSError:
+                        pass    # the next ask writes it again: the keeper goes on
             time.sleep(POLL_S)
 
     def close(self):
