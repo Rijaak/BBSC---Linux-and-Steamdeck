@@ -14,6 +14,12 @@ What travels (one byte says what, then the connection's number, four bytes):
   SEG                 a piece of one TCP connection: stream, number, kind (OPEN port / DATA / FIN), bytes
   ACK                 stream, the next piece expected
   ALIVE / BYE         every few seconds, and at the end
+  PART                (1.5.0.5.6) a piece of a link datagram too large for one packet: its number, the
+                      piece, how many pieces. The game sends its large packets alone, up to 16 KB; as one
+                      UDP packet the internet cuts them up and many home routers drop the pieces (three
+                      hunters, 2026-12-20: missing armor, half-joined worlds, and "not as much of a problem
+                      through Tailscale", which cuts and joins packets itself). Only to a peer whose hello
+                      said it knows PART: an older build is sent whole datagrams as before.
 Types start at 0x81: a STUN answer starts with 0x01 and can never be taken for one of ours.
 
 It cannot work through a router that gives every destination another outside port (symmetric NAT: many
@@ -33,7 +39,10 @@ TCP_PORTS = (WEBAPI_PORT, BACKEND_PORT)
 STUN_SERVERS = (('stun.cloudflare.com', 3478), ('stun.l.google.com', 19302), ('stun1.l.google.com', 19302))
 STUN_COOKIE = 0x2112A442
 
-HELLO, HELLO_ACK, DGRAM, SEG, ACK, ALIVE, BYE = 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87
+HELLO, HELLO_ACK, DGRAM, SEG, ACK, ALIVE, BYE, PART = 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88
+KNOWS_PARTS = 0x01      # after the token in a hello: what this build understands (older builds send nothing)
+PART_S = 2.0            # a large datagram's pieces not all here after this long: forgotten
+PARTS_KEPT = 64         # unfinished large datagrams kept per peer
 OPEN, DATA, FIN = 1, 2, 3
 TOKEN_BYTES = 16
 PIECE = 1100            # bytes of a TCP connection per packet: under every usual path's size with our 12 in front
@@ -227,6 +236,10 @@ class Peer:
         self.next_stream = 1 if endpoint.role == 'guest' else 2  # each side numbers its own, odd and even
         self.link = None                    # host: the UDP socket this guest's link datagrams leave from
         self.link_from = None               # guest: the game's own address, to answer it
+        self.parts_ok = False               # its hello said it knows PART
+        self.part_number = 0
+        self.parts = {}                     # number -> [first heard, pieces by index, how many]
+        self.parts_lock = threading.Lock()
 
     def head(self, kind):
         return bytes([kind]) + self.connection
@@ -235,6 +248,41 @@ class Peer:
         if self.address and self.alive:
             self.said = time.monotonic()
             self.endpoint.send(packet, self.address)
+
+    def send_link(self, data):
+        """One datagram of the link: whole when it fits one packet or the peer is an older build, else in
+        pieces. An empty one is nothing of the link's (a socket being closed reads as one): not carried."""
+        if not data:
+            return
+        if len(data) <= PIECE or not self.parts_ok:
+            self.send(self.head(DGRAM) + data)
+            return
+        self.part_number = (self.part_number + 1) & 0xFFFF
+        pieces = [data[at:at + PIECE] for at in range(0, len(data), PIECE)]
+        for index, piece in enumerate(pieces):
+            self.send(self.head(PART) + struct.pack('!HBB', self.part_number, index, len(pieces)) + piece)
+
+    def part_in(self, body):
+        """A piece of a large link datagram: the whole datagram once every piece is here, else None."""
+        if len(body) < 4:
+            return None
+        number, index, count = struct.unpack('!HBB', body[:4])
+        if not count or index >= count:
+            return None
+        now = time.monotonic()
+        with self.parts_lock:
+            for old in [key for key, kept in self.parts.items() if now - kept[0] > PART_S]:
+                del self.parts[old]
+            kept = self.parts.get(number)
+            if kept is None or kept[2] != count:
+                if len(self.parts) >= PARTS_KEPT:
+                    del self.parts[min(self.parts, key=lambda key: self.parts[key][0])]
+                kept = self.parts[number] = [now, {}, count]
+            kept[1][index] = body[4:]
+            if len(kept[1]) < count:
+                return None
+            del self.parts[number]
+        return b''.join(kept[1][at] for at in range(count))
 
     def open_stream(self, sock, port=None):
         number = self.next_stream
@@ -359,8 +407,10 @@ class Endpoint:
                 return
             peer.address = sender     # the address the router really gave it: what the directory said may be stale
             peer.heard = time.monotonic()
+            if len(body) > TOKEN_BYTES and body[TOKEN_BYTES] & KNOWS_PARTS:
+                peer.parts_ok = True
             if kind == HELLO:
-                self.send(peer.head(HELLO_ACK) + peer.token, sender)
+                self.send(peer.head(HELLO_ACK) + peer.token + bytes([KNOWS_PARTS]), sender)
             if not peer.joined.is_set():
                 peer.joined.set()
                 self.said(f'tunnel: joined with {sender[0]}')
@@ -370,6 +420,10 @@ class Endpoint:
         peer.heard = time.monotonic()
         if kind == DGRAM:
             self.link_in(peer, body)
+        elif kind == PART:
+            whole = peer.part_in(body)
+            if whole is not None:
+                self.link_in(peer, whole)
         elif kind == SEG and len(body) >= 7:
             number, piece, what = struct.unpack('!HIB', body[:7])
             self.piece_in(peer, number, piece, what, body[7:])
@@ -412,6 +466,8 @@ class Endpoint:
 
     # -- the link's datagrams --
     def link_in(self, peer, body):
+        if not body:
+            return
         if self.role == 'host':
             if peer.link is None:
                 peer.link = roomy(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
@@ -433,7 +489,7 @@ class Endpoint:
             try:
                 ready, _w, _x = select.select([peer.link], [], [], 0.5)
                 if ready:
-                    peer.send(peer.head(DGRAM) + peer.link.recv(65535))
+                    peer.send_link(peer.link.recv(65535))
             except (OSError, ValueError):
                 if not peer.alive:
                     return
@@ -459,7 +515,7 @@ class Endpoint:
     def punch(self, peer, candidates, lasts=PUNCH_FOR_S):
         started = time.monotonic()
         deadline = started + lasts
-        hello = peer.head(HELLO) + peer.token
+        hello = peer.head(HELLO) + peer.token + bytes([KNOWS_PARTS])
         while self.running and peer.alive and not peer.joined.is_set() and time.monotonic() < deadline:
             soft = PUNCH_TTL if time.monotonic() - started < PUNCH_SOFT_S else 0
             for address in candidates:
@@ -491,7 +547,7 @@ class Endpoint:
                 ready, _w, _x = select.select([peer.link], [], [], 0.5)
                 if ready:
                     data, peer.link_from = peer.link.recvfrom(65535)
-                    peer.send(peer.head(DGRAM) + data)
+                    peer.send_link(data)
             except (OSError, ValueError):
                 if not peer.alive or not self.running:
                     return
@@ -807,7 +863,7 @@ class Switchboard:
                 peer = route[1]
                 peer.link_from = sender
                 if peer.alive:
-                    peer.send(peer.head(DGRAM) + data)
+                    peer.send_link(data)
             elif relay is not None:
                 try:
                     relay.send(data)
@@ -818,10 +874,11 @@ class Switchboard:
         while self.running and generation == self.generation:
             try:
                 ready, _w, _x = select.select([relay], [], [], BOARD_QUIET_S)
-                if ready and self.game:
-                    self.link.sendto(relay.recv(65535), self.game)
-                elif ready:
-                    relay.recv(65535)
+                if ready:
+                    data = relay.recv(65535)
+                    # A relay being closed for the next world reads as an empty datagram: not the game's.
+                    if data and self.game and generation == self.generation:
+                        self.link.sendto(data, self.game)
             except (OSError, ValueError):
                 if generation != self.generation or not self.running:
                     return

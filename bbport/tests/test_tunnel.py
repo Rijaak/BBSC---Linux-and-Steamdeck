@@ -197,6 +197,54 @@ class TunnelTests(unittest.TestCase):
                 self.assertEqual(game.recvfrom(65535)[0], b'echo:' + data)
         self.assertEqual(len(rig.link_senders), 2, 'the server tells the guests apart by where they come from')
 
+    def test_a_large_link_datagram_crosses_in_pieces_and_arrives_whole(self):
+        """1.5.0.5.6: the game's large packets (sent alone, up to 16 KB) no longer leave as one UDP packet
+        for the internet to cut up: no packet of the tunnel is larger than a piece and its head."""
+        rig = Rig(self)
+        guest, peer = rig.guest()
+        self.assertTrue(peer.parts_ok, 'the host said it knows pieces')
+        self.assertTrue(all(one.parts_ok for one in rig.host.peers.values()), 'and so did the guest')
+        sizes = []
+        rig.host.drop = guest.drop = lambda packet: sizes.append(len(packet)) and False
+        game = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        game.settimeout(3)
+        self.addCleanup(game.close)
+        for size in (1100, 1101, 5000, 16000):
+            data = os.urandom(size)
+            game.sendto(data, ('127.0.0.1', guest.link_port))
+            self.assertEqual(game.recvfrom(65535)[0], b'echo:' + data)
+        self.assertTrue(sizes)
+        self.assertLessEqual(max(sizes), t.PIECE + 9)
+
+    def test_an_older_build_is_sent_whole_datagrams(self):
+        rig = Rig(self)
+        guest, peer = rig.guest()
+        peer.parts_ok = False
+        for one in rig.host.peers.values():
+            one.parts_ok = False
+        game = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        game.settimeout(3)
+        self.addCleanup(game.close)
+        data = os.urandom(5000)
+        game.sendto(data, ('127.0.0.1', guest.link_port))
+        self.assertEqual(game.recvfrom(65535)[0], b'echo:' + data)
+
+    def test_a_large_datagram_with_a_piece_lost_is_dropped_not_mixed_up(self):
+        peer = t.Peer(t.Endpoint('guest'), os.urandom(16))
+        first, second = os.urandom(3000), os.urandom(3000)
+        cut = lambda data, number: [struct.pack('!HBB', number, at, 3) + data[at * 1100:(at + 1) * 1100] for at in range(3)]
+        a, b = cut(first, 7), cut(second, 8)
+        self.assertIsNone(peer.part_in(a[0]))
+        self.assertIsNone(peer.part_in(a[2]))            # a[1] is lost
+        self.assertIsNone(peer.part_in(b[1]))
+        self.assertIsNone(peer.part_in(b[0]))
+        self.assertEqual(peer.part_in(b[2]), second)
+        self.assertIsNone(peer.part_in(b'\x00'))
+        self.assertIsNone(peer.part_in(struct.pack('!HBB', 9, 5, 3) + b'x'))   # a piece past the count
+        for number in range(100, 100 + t.PARTS_KEPT + 10):               # never more kept than the limit
+            peer.part_in(struct.pack('!HBB', number, 0, 2) + b'x')
+        self.assertLessEqual(len(peer.parts), t.PARTS_KEPT)
+
     def test_a_connection_is_carried_whole_with_packets_lost(self):
         rig = Rig(self)
         guest, _peer = rig.guest()
