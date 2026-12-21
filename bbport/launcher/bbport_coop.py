@@ -1398,14 +1398,28 @@ def launch_settings(install, settings, say=print, on_prepared=None):
     user = install / 'user'
     user.mkdir(parents=True, exist_ok=True)
     (user / 'host_overrides.custom.json').write_text(
-        host_overrides(settings['host_ip'], settings.get('backend_port') or BACKEND_PORT), encoding='utf-8')
+        host_overrides(settings['host_ip'], settings.get('backend_port') or BACKEND_PORT,
+                       settings.get('webapi_port') or WEBAPI_PORT), encoding='utf-8')
     return settings, root, note
 
 
-def host_overrides(host_ip, port=BACKEND_PORT):
+def host_overrides(host_ip, port=BACKEND_PORT, webapi_port=WEBAPI_PORT):
     """user\\host_overrides.custom.json: the game's own server is the host's backend (1.5.0.5.4: or the
-    switchboard's port for it on this PC)."""
-    return json.dumps({GAME_SERVER: f'http://{host_ip}:{port}'}, indent=2) + '\n'
+    switchboard's port for it on this PC).
+
+    1.5.0.5.6: through the switchboard the game asks this PC (127.0.0.1) for the server's addresses, and
+    the server answers with the address it was asked at and its own ports: http://127.0.0.1:20443 for the
+    services and :31315 for the summons (measured with the real server, 2026-12-21). On a guest's PC
+    nothing of the host's answers there: the sign-in failed with "Could not establish connection" (dp27thelight,
+    issue 1, a guest by address), or went to the guest's own server when it hosted before (every tunnel
+    guest since 1.5.0.5.4: each hunter signed in to a server of their own). Those two addresses are sent
+    to the switchboard too, which carries them to the world chosen."""
+    entries = {GAME_SERVER: f'http://{host_ip}:{port}'}
+    through_board = host_ip == '127.0.0.1' and str(port) != str(BACKEND_PORT)
+    if through_board:
+        entries[f'127.0.0.1:{BACKEND_PORT}'] = f'http://127.0.0.1:{port}'
+        entries[f'127.0.0.1:{WEBAPI_PORT}'] = f'http://127.0.0.1:{webapi_port}'
+    return json.dumps(entries, indent=2) + '\n'
 
 
 def import_saves(install, source):
