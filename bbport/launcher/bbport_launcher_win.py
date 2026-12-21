@@ -1741,8 +1741,11 @@ PATCH_NOTES_FILE = 'patch-notes.json'
 # v1.5.0" for good, whatever this build had become). Everything that changed since official 1.5.0, as one
 # release at the top; the official releases follow under Earlier releases. Written with each build.
 COMMUNITY_RELEASE = {
-    'version': '1.5.0.5.5', 'date': 'Dec 15, 2026',
+    'version': '1.5.0.5.6', 'date': 'Dec 21, 2026',
     'notes': [
+        'Three or more hunters through a tunnel: the game\'s large packets now cross in pieces and are joined '
+        'on the other side, where they used to be lost on the way (missing armor, half-joined hunters). '
+        'Everyone in the party needs this version for it to help.',
         'On keyboard, L (list my world) and R (refresh) now work on the Worlds page in the game.',
         'The launcher now says that friends elsewhere need no address: you list your world from Worlds in the game.',
         'The public server is offline. If your co-op setup was still on it, the launcher now moves it to '
