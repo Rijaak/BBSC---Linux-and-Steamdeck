@@ -251,7 +251,9 @@ class Peer:
 
     def send_link(self, data):
         """One datagram of the link: whole when it fits one packet or the peer is an older build, else in
-        pieces."""
+        pieces. An empty one is nothing of the link's (a socket being closed reads as one): not carried."""
+        if not data:
+            return
         if len(data) <= PIECE or not self.parts_ok:
             self.send(self.head(DGRAM) + data)
             return
@@ -464,6 +466,8 @@ class Endpoint:
 
     # -- the link's datagrams --
     def link_in(self, peer, body):
+        if not body:
+            return
         if self.role == 'host':
             if peer.link is None:
                 peer.link = roomy(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
@@ -870,10 +874,11 @@ class Switchboard:
         while self.running and generation == self.generation:
             try:
                 ready, _w, _x = select.select([relay], [], [], BOARD_QUIET_S)
-                if ready and self.game:
-                    self.link.sendto(relay.recv(65535), self.game)
-                elif ready:
-                    relay.recv(65535)
+                if ready:
+                    data = relay.recv(65535)
+                    # A relay being closed for the next world reads as an empty datagram: not the game's.
+                    if data and self.game and generation == self.generation:
+                        self.link.sendto(data, self.game)
             except (OSError, ValueError):
                 if generation != self.generation or not self.running:
                     return
